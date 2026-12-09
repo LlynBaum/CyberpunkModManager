@@ -1,0 +1,90 @@
+use std::fs::read_dir;
+use std::path::{PathBuf};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum LibraryItem {
+    Folder(Folder),
+    Mod(Mod),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ModFileType {
+    Zip,
+    Rar,
+    Unknown(String),
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Mod {
+    pub name: String,
+    pub path: PathBuf,
+    pub file_type: ModFileType
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Folder {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct AppConfig {
+    pub game_path: PathBuf,
+    pub base_path: PathBuf,
+}
+
+pub fn get_root_folder(app_config: AppConfig) -> Folder {
+    Folder {
+        name: "root".to_string(),
+        path: app_config.base_path.clone(),
+    }
+}
+
+pub fn get_items(folder: &Folder) -> Vec<LibraryItem> {
+    let dir = read_dir(&folder.path).unwrap();
+    let mut items: Vec<LibraryItem> = vec![];
+
+    for item in dir {
+        let item = item.unwrap();
+
+        if item.metadata().unwrap().is_dir() {
+            let dir_name = item.file_name();
+            let name = dir_name.to_str().unwrap();
+            let path = item.path();
+
+            let folder = Folder {
+                name: name.to_string(),
+                path: path.clone()
+            };
+            items.push(LibraryItem::Folder(folder));
+        } else if item.metadata().unwrap().is_file() {
+            let path = item.path();
+            let extension = path.extension().unwrap();
+            if extension == "zip" || extension == "rar" {
+                continue;
+            }
+
+            let name = path.file_stem().unwrap();
+
+            let m = Mod {
+                name: name.to_string(),
+                path: path.clone(),
+                file_type: get_file_type(&extension.to_str().unwrap())
+            };
+            items.push(LibraryItem::Mod(m));
+        }
+    }
+
+    items
+}
+
+fn get_file_type(extension: &str) -> ModFileType {
+    match extension {
+        "zip" =>  ModFileType::Zip,
+        "rar" =>  ModFileType::Rar,
+        _ => ModFileType::Unknown(extension.to_string())
+    }
+}
