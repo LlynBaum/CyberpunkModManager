@@ -36,6 +36,7 @@ pub struct AppConfig {
     pub base_path: PathBuf,
 }
 
+#[tauri::command]
 pub fn get_root_folder(app_config: AppConfig) -> Folder {
     Folder {
         name: "root".to_string(),
@@ -43,8 +44,9 @@ pub fn get_root_folder(app_config: AppConfig) -> Folder {
     }
 }
 
-pub fn get_items(folder: &Folder) -> Vec<LibraryItem> {
-    let dir = read_dir(&folder.path).unwrap();
+#[tauri::command]
+pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
+    let dir = read_dir(folder.path).unwrap();
     let mut items: Vec<LibraryItem> = vec![];
 
     for item in dir {
@@ -63,11 +65,11 @@ pub fn get_items(folder: &Folder) -> Vec<LibraryItem> {
         } else if item.metadata().unwrap().is_file() {
             let path = item.path();
             let extension = path.extension().unwrap();
-            if extension == "zip" || extension == "rar" {
+            if extension != "zip" && extension != "rar" {
                 continue;
             }
 
-            let name = path.file_stem().unwrap();
+            let name = path.file_stem().unwrap().to_str().unwrap();
 
             let m = Mod {
                 name: name.to_string(),

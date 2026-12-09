@@ -1,49 +1,120 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { AppConfig, Folder, LibraryItem } from "./types";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+const DEFAULT_CONFIG: AppConfig = {
+  game_path: "/home/darki/.local/share/Steam/steamapps/common/Cyberpunk 2077/",
+  base_path: "/home/darki/Documents/Cyberpunk Mods/",
+};
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+function App() {
+  const [folderStack, setFolderStack] = useState<Folder[]>([]);
+  const [items, setItems] = useState<LibraryItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const currentFolder = folderStack[folderStack.length - 1];
+
+  async function openFolder(folder: Folder, pushToStack = true) {
+    try {
+      setError(null);
+      const content = await invoke<LibraryItem[]>("get_items", { folder });
+      setItems(content);
+      if (pushToStack) {
+        setFolderStack((prev) => [...prev, folder]);
+      }
+    } catch (err) {
+      setError(String(err));
+    }
   }
 
+  async function goBack() {
+    if (folderStack.length <= 1) return;
+    const nextStack = folderStack.slice(0, -1);
+    const parentFolder = nextStack[nextStack.length - 1];
+    setFolderStack(nextStack);
+    await openFolder(parentFolder, false);
+  }
+
+  useEffect(() => {
+    async function init() {
+      try {
+        const root = await invoke<Folder>("get_root_folder", {
+          appConfig: DEFAULT_CONFIG,
+        });
+        await openFolder(root, true);
+      } catch (err) {
+        setError(String(err));
+      }
+    }
+
+    init();
+  }, []);
+
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <main className="app">
+      <header className="topbar">
+        <div className="title-block">
+          <span className="eyebrow">CYBERPUNK 2077 // MOD MANAGER</span>
+          <h1>Mod Library</h1>
+        </div>
+        { currentFolder && (
+          <button
+            className="btn"
+            onClick={() => openFolder(currentFolder, false)}
+          >
+            Refresh
+          </button>
+        )}
+      </header>
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+      <div className="pathbar">
+        <button
+          className="btn"
+          disabled={folderStack.length <= 1}
+          onClick={goBack}
+        >
+          ← Back
+        </button>
+        <span className="current-path">
+          {currentFolder ? currentFolder.path : "Loading..."}
+        </span>
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+      {error && <div className="error-banner">Rust Error: {error}</div>}
+
+      <ul className="item-list">
+        {items.length === 0 && !error && (
+          <li className="empty-state">No folders or mods found here.</li>
+        )}
+
+        {items.map((item) =>
+          item.type === "folder" ? (
+            <li
+              key={item.path}
+              className="item-row folder-row"
+              onClick={() => openFolder({ name: item.name, path: item.path })}
+            >
+              <span className="badge folder-badge">DIR</span>
+              <span className="item-name">{item.name}</span>
+              <span className="item-action">Open →</span>
+            </li>
+          ) : (
+            <li key={item.path} className="item-row mod-row">
+              <span className="badge mod-badge">
+                {item.file_type.type.toUpperCase()}
+              </span>
+              <span className="item-name">{item.name}</span>
+              <button
+                className="btn btn-accent"
+                onClick={() => alert(`TODO: install ${item.name}`)}
+              >
+                Install
+              </button>
+            </li>
+          )
+        )}
+      </ul>
     </main>
   );
 }
