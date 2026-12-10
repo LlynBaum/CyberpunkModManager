@@ -55,13 +55,13 @@ fn add_to_stage_list(stating_path: &PathBuf, mod_name: &String, files: &Vec<Path
     let mut staging_map = load_stage_file(&stating_path)?;
     staging_map.insert(mod_name.clone(), files.clone());
 
-    let json_file = stating_path.join("staged_mods.json");
+    let json_file = get_stage_file_path(stating_path);
     let json = serde_json::to_string_pretty(&staging_map).map_err(|e| e.to_string())?;
     std::fs::write(&json_file, json).map_err(|e| e.to_string())
 }
 
 fn load_stage_file(stating_path: &PathBuf) -> Result<HashMap<String, Vec<PathBuf>>, String> {
-    let json_file = stating_path.join("staged_mods.json");
+    let json_file = get_stage_file_path(stating_path);
     if !json_file.exists() {
         return Ok(HashMap::new());
     }
@@ -81,4 +81,8 @@ fn ensure_stating_folder_exists(base_path: &PathBuf) -> Result<PathBuf, String> 
     }
 
     Err("Couldn't create stating folder.".to_string())
+}
+
+fn get_stage_file_path(stating_path: &PathBuf) -> PathBuf {
+    stating_path.join("staged_mods.json")
 }

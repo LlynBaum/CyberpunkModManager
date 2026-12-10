@@ -1,8 +1,8 @@
-use std::fs::{copy, create_dir_all, hard_link, read_dir};
+use std::fs::{read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
-use tauri::Error;
-use crate::staging::{get_mod_paths, get_stating_dir};
+use crate::staging::{get_mod_paths};
+use crate::deploy::{deploy_mod};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -100,30 +100,7 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
 #[tauri::command]
 pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;
-    deploy_mod(&app_config, &get_stating_dir(&app_config.base_path), &mod_file, &files)
-}
-
-fn deploy_mod(app_config: &AppConfig, stating_path: &PathBuf, mod_file: &Mod, files: &Vec<PathBuf>) -> Result<(), String> {
-    for file in files {
-        let src_path = stating_path.join(&mod_file.name).join(file);
-        let dest_path = app_config.game_path.join(file);
-
-        if let Some(path) = dest_path.parent() {
-            create_dir_all(path).map_err(|e| e.to_string())?;
-        }
-
-        if dest_path.exists() {
-            std::fs::remove_file(&dest_path).map_err(|e| e.to_string())?;
-        }
-
-        if hard_link(&src_path, &dest_path).is_err() {
-            copy(&src_path, &dest_path).map_err(|e| e.to_string())?;
-        }
-
-        // TODO: add to deploy JSON
-    }
-
-    return Ok(());
+    deploy_mod(&app_config, &mod_file, &files)
 }
 
 fn get_file_type(extension: &str) -> ModFileType {
