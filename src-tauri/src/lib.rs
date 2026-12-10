@@ -4,7 +4,7 @@ mod mods_library;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![mods_library::get_root_folder, mods_library::get_items])
+        .invoke_handler(tauri::generate_handler![mods_library::get_root_folder, mods_library::get_items, mods_library::install_mod])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -82,6 +82,16 @@ body {
   font-size: 13px;
 }
 
+.status-banner {
+  background: rgba(0, 240, 255, 0.1);
+  border: 1px solid var(--accent-cyan);
+  color: var(--accent-cyan);
+  padding: 10px 14px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 13px;
+}
+
 .item-list {
   list-style: none;
   margin: 0;

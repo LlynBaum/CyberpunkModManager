@@ -1,8 +1,6 @@
-use std::fs::{create_dir_all, read_dir};
-use std::panic::resume_unwind;
+use std::fs::{copy, create_dir_all, hard_link, read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
-use log::error;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -55,7 +53,7 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
         let item = item.unwrap();
 
         // skip hidden folders and stating folder
-        if item.path().starts_with(".") {
+        if item.file_name().to_string_lossy().starts_with(".") {
             continue;
         }
 
@@ -97,33 +95,34 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
     items
 }
 
-fn get_file_type(extension: &str) -> ModFileType {
-    match extension {
-        "zip" =>  ModFileType::Zip,
-        "rar" =>  ModFileType::Rar,
-        _ => ModFileType::Unknown(extension.to_string())
-    }
-}
-
+#[tauri::command]
 pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let staging_path = ensure_stating_folder_exists(&app_config)?;
 
     let paths = check_stage_list(&staging_path, &mod_file);
 
-    if paths.is_some() {
-        create_hard_link(&app_config, &staging_path, &paths.unwrap());
+    if let Some(paths) = check_stage_list(&staging_path, &mod_file) {
+        add_mod_to_game(&app_config, &staging_path, &paths);
         return Ok(());
     }
 
     let files = unzip_mod(&app_config, &mod_file)?;
     add_to_stage_list(&staging_path, &mod_file, &files);
-    create_hard_link(&app_config, &staging_path, &files);
+    add_mod_to_game(&app_config, &staging_path, &files);
 
     Ok(())
 }
 
-fn create_hard_link(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
+fn add_mod_to_game(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
+    for file in files {
+        let stating_path = stating_path.join(file);
+        let dest_path = app_config.game_path.join(file);
+        if hard_link(&stating_path, &dest_path).is_err() {
+            copy(&stating_path, &dest_path).expect("Could not add mod to game directory");
+        }
 
+        // TODO: add to deploy JSON
+    }
 }
 
 fn unzip_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
@@ -144,9 +143,17 @@ fn ensure_stating_folder_exists(app_config: &AppConfig) -> Result<PathBuf, Strin
         return Ok(stating_path);
     }
 
-    if create_dir_all(&stating_path).is_err() {
+    if create_dir_all(&stating_path).is_ok() {
         return Ok(stating_path);
     }
 
     Err("Couldn't create stating folder.".to_string())
+}
+
+fn get_file_type(extension: &str) -> ModFileType {
+    match extension {
+        "zip" =>  ModFileType::Zip,
+        "rar" =>  ModFileType::Rar,
+        _ => ModFileType::Unknown(extension.to_string())
+    }
 }

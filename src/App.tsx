@@ -12,8 +12,28 @@ function App() {
   const [folderStack, setFolderStack] = useState<Folder[]>([]);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
 
   const currentFolder = folderStack[folderStack.length - 1];
+
+  async function handleInstallMod(item: Extract<LibraryItem, { type: "mod" }>) {
+    try {
+      setError(null);
+      setStatus(`Installing ${item.name}...`);
+      await invoke("install_mod", {
+        appConfig: DEFAULT_CONFIG,
+        modFile: {
+          name: item.name,
+          path: item.path,
+          file_type: item.file_type,
+        },
+      });
+      setStatus(`Installed ${item.name}`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    }
+  }
 
   async function openFolder(folder: Folder, pushToStack = true) {
     try {
@@ -82,6 +102,7 @@ function App() {
       </div>
 
       {error && <div className="error-banner">Rust Error: {error}</div>}
+      {status && <div className="status-banner">{status}</div>}
 
       <ul className="item-list">
         {items.length === 0 && !error && (
@@ -107,7 +128,7 @@ function App() {
               <span className="item-name">{item.name}</span>
               <button
                 className="btn btn-accent"
-                onClick={() => alert(`TODO: install ${item.name}`)}
+                onClick={() => handleInstallMod(item)}
               >
                 Install
               </button>
