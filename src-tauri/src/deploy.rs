@@ -1,0 +1,59 @@
+use std::collections::HashMap;
+use std::fs::{copy, create_dir_all, hard_link};
+use std::path::PathBuf;
+use crate::mods_library::{AppConfig, Mod};
+use crate::staging::get_stating_dir;
+
+#[tauri::command]
+pub fn get_deployed_mods(app_config: &AppConfig) -> Result<Vec<String>, String> {
+    let stating_path = get_stating_dir(&app_config.base_path);
+    let deployed_map = load_deploy_file(&stating_path)?;
+    Ok(deployed_map.keys().cloned().collect::<Vec<String>>())
+}
+
+pub fn deploy_mod(app_config: &AppConfig, mod_file: &Mod, files: &Vec<PathBuf>) -> Result<(), String> {
+    let stating_path = get_stating_dir(&app_config.base_path);
+
+    for file in files {
+        let src_path = stating_path.join(&mod_file.name).join(file);
+        let dest_path = app_config.game_path.join(file);
+
+        if let Some(path) = dest_path.parent() {
+            create_dir_all(path).map_err(|e| e.to_string())?;
+        }
+
+        if dest_path.exists() {
+            std::fs::remove_file(&dest_path).map_err(|e| e.to_string())?;
+        }
+
+        if hard_link(&src_path, &dest_path).is_err() {
+            copy(&src_path, &dest_path).map_err(|e| e.to_string())?;
+        }
+    }
+
+    add_to_deploy_list(&mod_file.name, &stating_path, &files)?;
+    Ok(())
+}
+
+fn add_to_deploy_list(mod_name: &String, stating_path: &PathBuf, files: &Vec<PathBuf>) -> Result<(), String> {
+    let mut deployed_map = load_deploy_file(&stating_path)?;
+    deployed_map.insert(mod_name.clone(), files.clone());
+
+    let json_file = get_deploy_file_path(stating_path);
+    let json = serde_json::to_string_pretty(&deployed_map).map_err(|e| e.to_string())?;
+    std::fs::write(&json_file, json).map_err(|e| e.to_string())
+}
+
+fn load_deploy_file(stating_path: &PathBuf) -> Result<HashMap<String, Vec<PathBuf>>, String> {
+    let json_file = get_deploy_file_path(stating_path);
+    if !json_file.exists() {
+        return Ok(HashMap::new());
+    }
+
+    let text = std::fs::read_to_string(&json_file).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn get_deploy_file_path(stating_path: &PathBuf) -> PathBuf {
+    stating_path.join("deployed_mods.json")
+}
