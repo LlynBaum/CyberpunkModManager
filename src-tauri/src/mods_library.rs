@@ -1,6 +1,7 @@
 use std::fs::{copy, create_dir_all, hard_link, read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
+use crate::staging::{add_to_stage_list, check_stage_list};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -99,21 +100,19 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
 pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let staging_path = ensure_stating_folder_exists(&app_config)?;
 
-    let paths = check_stage_list(&staging_path, &mod_file);
-
-    if let Some(paths) = check_stage_list(&staging_path, &mod_file) {
-        add_mod_to_game(&app_config, &staging_path, &paths);
+    if let Some(paths) = check_stage_list(&staging_path, &mod_file.name)? {
+        deploy_mod(&app_config, &staging_path, &paths);
         return Ok(());
     }
 
     let files = unzip_mod(&app_config, &mod_file)?;
-    add_to_stage_list(&staging_path, &mod_file, &files);
-    add_mod_to_game(&app_config, &staging_path, &files);
+    add_to_stage_list(&staging_path, &mod_file.name, &files)?;
+    deploy_mod(&app_config, &staging_path, &files);
 
     Ok(())
 }
 
-fn add_mod_to_game(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
+fn deploy_mod(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
     for file in files {
         let stating_path = stating_path.join(file);
         let dest_path = app_config.game_path.join(file);
@@ -127,14 +126,6 @@ fn add_mod_to_game(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<P
 
 fn unzip_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
     return Err("ka".to_string());
-}
-
-fn check_stage_list(stating_path: &PathBuf, mod_file: &Mod) -> Option<Vec<PathBuf>> {
-    return None;
-}
-
-fn add_to_stage_list(stating_path: &PathBuf, mod_file: &Mod, files: &Vec<PathBuf>) {
-
 }
 
 fn ensure_stating_folder_exists(app_config: &AppConfig) -> Result<PathBuf, String> {
