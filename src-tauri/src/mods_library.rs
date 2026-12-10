@@ -1,6 +1,8 @@
-use std::fs::read_dir;
+use std::fs::{create_dir_all, read_dir};
+use std::panic::resume_unwind;
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
+use log::error;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -52,6 +54,11 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
     for item in dir {
         let item = item.unwrap();
 
+        // skip hidden folders and stating folder
+        if item.path().starts_with(".") {
+            continue;
+        }
+
         if item.metadata().unwrap().is_dir() {
             let dir_name = item.file_name();
             let name = dir_name.to_str().unwrap();
@@ -64,7 +71,14 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
             items.push(LibraryItem::Folder(folder));
         } else if item.metadata().unwrap().is_file() {
             let path = item.path();
-            let extension = path.extension().unwrap();
+            if path.extension().is_none() {
+                continue;
+            }
+
+            let Some(extension) = path.extension() else {
+                continue;
+            };
+
             if extension != "zip" && extension != "rar" {
                 continue;
             }
@@ -89,4 +103,50 @@ fn get_file_type(extension: &str) -> ModFileType {
         "rar" =>  ModFileType::Rar,
         _ => ModFileType::Unknown(extension.to_string())
     }
+}
+
+pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    let staging_path = ensure_stating_folder_exists(&app_config)?;
+
+    let paths = check_stage_list(&staging_path, &mod_file);
+
+    if paths.is_some() {
+        create_hard_link(&app_config, &staging_path, &paths.unwrap());
+        return Ok(());
+    }
+
+    let files = unzip_mod(&app_config, &mod_file)?;
+    add_to_stage_list(&staging_path, &mod_file, &files);
+    create_hard_link(&app_config, &staging_path, &files);
+
+    Ok(())
+}
+
+fn create_hard_link(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
+
+}
+
+fn unzip_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
+    return Err("ka".to_string());
+}
+
+fn check_stage_list(stating_path: &PathBuf, mod_file: &Mod) -> Option<Vec<PathBuf>> {
+    return None;
+}
+
+fn add_to_stage_list(stating_path: &PathBuf, mod_file: &Mod, files: &Vec<PathBuf>) {
+
+}
+
+fn ensure_stating_folder_exists(app_config: &AppConfig) -> Result<PathBuf, String> {
+    let stating_path = app_config.base_path.join(".stating");
+    if stating_path.exists() {
+        return Ok(stating_path);
+    }
+
+    if create_dir_all(&stating_path).is_err() {
+        return Ok(stating_path);
+    }
+
+    Err("Couldn't create stating folder.".to_string())
 }
