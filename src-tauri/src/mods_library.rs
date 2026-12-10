@@ -105,15 +105,19 @@ pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
 
 fn deploy_mod(app_config: &AppConfig, stating_path: &PathBuf, mod_file: &Mod, files: &Vec<PathBuf>) -> Result<(), String> {
     for file in files {
-        let stating_path = stating_path.join(&mod_file.name).join(file);
+        let src_path = stating_path.join(&mod_file.name).join(file);
         let dest_path = app_config.game_path.join(file);
 
         if let Some(path) = dest_path.parent() {
             create_dir_all(path).map_err(|e| e.to_string())?;
         }
 
-        if hard_link(&stating_path, &dest_path).is_err() {
-            copy(&stating_path, &dest_path).expect("Could not add mod to game directory");
+        if dest_path.exists() {
+            std::fs::remove_file(&dest_path).map_err(|e| e.to_string())?;
+        }
+
+        if hard_link(&src_path, &dest_path).is_err() {
+            copy(&src_path, &dest_path).map_err(|e| e.to_string())?;
         }
 
         // TODO: add to deploy JSON
