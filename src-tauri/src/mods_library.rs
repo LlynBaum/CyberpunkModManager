@@ -1,7 +1,8 @@
 use std::fs::{copy, create_dir_all, hard_link, read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
-use crate::staging::{add_to_stage_list, check_stage_list};
+use tauri::Error;
+use crate::staging::{get_mod_paths, get_stating_dir};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -98,47 +99,27 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
 
 #[tauri::command]
 pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
-    let staging_path = ensure_stating_folder_exists(&app_config)?;
-
-    if let Some(paths) = check_stage_list(&staging_path, &mod_file.name)? {
-        deploy_mod(&app_config, &staging_path, &paths);
-        return Ok(());
-    }
-
-    let files = unzip_mod(&app_config, &mod_file)?;
-    add_to_stage_list(&staging_path, &mod_file.name, &files)?;
-    deploy_mod(&app_config, &staging_path, &files);
-
-    Ok(())
+    let files = get_mod_paths(&app_config.base_path, &mod_file)?;
+    deploy_mod(&app_config, &get_stating_dir(&app_config.base_path), &mod_file, &files)
 }
 
-fn deploy_mod(app_config: &AppConfig, stating_path: &PathBuf, files: &Vec<PathBuf>) {
+fn deploy_mod(app_config: &AppConfig, stating_path: &PathBuf, mod_file: &Mod, files: &Vec<PathBuf>) -> Result<(), String> {
     for file in files {
-        let stating_path = stating_path.join(file);
+        let stating_path = stating_path.join(&mod_file.name).join(file);
         let dest_path = app_config.game_path.join(file);
+
+        if let Some(path) = dest_path.parent() {
+            create_dir_all(path).map_err(|e| e.to_string())?;
+        }
+
         if hard_link(&stating_path, &dest_path).is_err() {
             copy(&stating_path, &dest_path).expect("Could not add mod to game directory");
         }
 
         // TODO: add to deploy JSON
     }
-}
 
-fn unzip_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
-    return Err("ka".to_string());
-}
-
-fn ensure_stating_folder_exists(app_config: &AppConfig) -> Result<PathBuf, String> {
-    let stating_path = app_config.base_path.join(".stating");
-    if stating_path.exists() {
-        return Ok(stating_path);
-    }
-
-    if create_dir_all(&stating_path).is_ok() {
-        return Ok(stating_path);
-    }
-
-    Err("Couldn't create stating folder.".to_string())
+    return Ok(());
 }
 
 fn get_file_type(extension: &str) -> ModFileType {
