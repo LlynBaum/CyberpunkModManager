@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fs::create_dir_all;
+use std::fs::{create_dir_all, remove_dir_all};
 use std::path::PathBuf;
 use crate::mods_library::Mod;
 
@@ -52,6 +52,17 @@ fn stage_mod(stating_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>, Str
         if let Some(path) = entry.enclosed_name() {
             let out_path = mod_staging_path.join(&path);
 
+            // At root of zip file
+            if path.components().count() == 1 {
+                // Mod authors sometimes include at the root of the zip file some README or similar things. We don't need them, so we ignore them
+                let ignored_exts = ["txt", "md", "png", "jpg", "jpeg", "pdf", "url"];
+
+                let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+                if ext.is_some() && ignored_exts.contains(&ext.unwrap().as_str()) {
+                    continue;
+                }
+            }
+
             if let Some(parent_dir) = out_path.parent() {
                 create_dir_all(parent_dir).map_err(|e| e.to_string())?;
             }
@@ -62,8 +73,36 @@ fn stage_mod(stating_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>, Str
         }
     }
 
+    if let Err(err) = validate_mod(&files) {
+        remove_dir_all(&mod_staging_path).map_err(|e| e.to_string())?;
+        return Err(err);
+    }
+
     add_to_stage_list(stating_path, &mod_file.name, &files)?;
     Ok(files)
+}
+
+fn validate_mod(files: &Vec<PathBuf>) -> Result<(), String> {
+    let valid_roots = ["archive", "r6", "bin", "red4ext", "mods", "engine"];
+
+    if files.is_empty() {
+        return Err("Mod does not contain any files that can be installed".to_string());
+    }
+
+    for file in files {
+        if file.components().count() < 2 {
+            return Err(format!("Invalid path '{}' — expected archive, r6, bin, red4ext, mods, or engine", file.display()));
+        }
+
+        if let Some(first) = file.components().next() {
+            let top_folder = first.as_os_str().to_string_lossy().to_ascii_lowercase();
+            if !valid_roots.contains(&top_folder.as_str()) {
+                return Err(format!("Invalid path '{}' — expected archive, r6, bin, red4ext, mods, or engine", file.display()));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn check_stage_list(stating_path: &PathBuf, mod_name: &String) -> Result<Option<Vec<PathBuf>>, String> {
