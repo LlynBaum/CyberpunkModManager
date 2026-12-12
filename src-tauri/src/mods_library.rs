@@ -36,12 +36,13 @@ pub fn get_root_folder(app_config: AppConfig) -> Folder {
 }
 
 #[tauri::command]
-pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
-    let dir = read_dir(folder.path).unwrap();
+pub async fn get_items(folder: Folder) -> Result<Vec<LibraryItem>, String> {
+    let dir = read_dir(folder.path).map_err(|e| e.to_string())?;
+
     let mut items: Vec<LibraryItem> = vec![];
 
     for item in dir {
-        let item = item.unwrap();
+        let item = item.map_err(|e| e.to_string())?;
 
         // skip hidden folders and stating folder
         if item.file_name().to_string_lossy().starts_with(".") {
@@ -83,7 +84,7 @@ pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
         }
     }
 
-    items
+    Ok(items)
 }
 
 #[tauri::command]
@@ -124,6 +125,7 @@ pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String
 }
 
 // TODO: rename_mod_archive, delete_mod_archive, create_folder, move_folder, delete_folder, rename_folder
+// TODO: working with mod files, you need also to update the mods in collections. Maybe not such a good idea. Maybe better if Collection only stores Mod names.
 
 #[tauri::command]
 pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {

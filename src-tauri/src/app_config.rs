@@ -25,6 +25,10 @@ pub async fn save_app_config(app: AppHandle, app_config: AppConfig) -> Result<()
     let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     create_dir_all(&config_dir).map_err(|e| e.to_string())?;
 
+    if !app_config.base_path.exists() {
+        create_dir_all(&app_config.base_path).map_err(|e| e.to_string())?;
+    }
+
     let json_file = get_config_file_path(&config_dir);
 
     let json = serde_json::to_string_pretty(&app_config).map_err(|e| e.to_string())?;

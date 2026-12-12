@@ -79,6 +79,7 @@ fn add_to_deploy_list(mod_name: &String, stating_path: &PathBuf, files: &Vec<Pat
 
 fn save_deploy_file(stating_path: &PathBuf, deployed_map: &HashMap<String, Vec<PathBuf>>) -> Result<(), String> {
     let json_file = get_deploy_file_path(stating_path);
+    create_dir_all(stating_path).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(deployed_map).map_err(|e| e.to_string())?;
     std::fs::write(&json_file, json).map_err(|e| e.to_string())
 }

@@ -1,22 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { AddToCollectionModal } from "./components/AddToCollectionModal";
+import { CollectionsView } from "./components/CollectionsView";
+import { ImportModal } from "./components/ImportModal";
+import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
-import { AppConfig, Folder, LibraryItem } from "./types";
+import { AppConfig, Collection, Folder, LibraryItem, Mod } from "./types";
 import "./App.css";
 
-const DEFAULT_CONFIG: AppConfig = {
-  game_path: "/home/darki/.local/share/Steam/steamapps/common/Cyberpunk 2077/",
-  base_path: "/home/darki/Documents/Cyberpunk Mods/",
-};
+type ActiveTab = "library" | "collections";
 
 type BusyAction =
   | { kind: "install"; modPath: string; modName: string }
   | { kind: "uninstall"; modPath: string; modName: string }
-  | { kind: "clear" };
+  | { kind: "move"; modPath: string; modName: string }
+  | { kind: "collection" }
+  | { kind: "settings" }
+  | { kind: "clear" }
+  | { kind: "import" };
 
 function App() {
-  const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_CONFIG);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("library");
+  const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [modToMove, setModToMove] = useState<Mod | null>(null);
+  const [modForCollection, setModForCollection] = useState<Mod | null>(null);
+  const [collections, setCollections] = useState<string[]>([]);
+  const [draggedMod, setDraggedMod] = useState<Mod | null>(null);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
+  const [isDraggingExternal, setIsDraggingExternal] = useState(false);
   const [folderStack, setFolderStack] = useState<Folder[]>([]);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [deployedMods, setDeployedMods] = useState<Set<string>>(new Set());
@@ -26,7 +42,19 @@ function App() {
   const [status, setStatus] = useState<string | null>(null);
 
   const currentFolder = folderStack[folderStack.length - 1];
+  const parentFolder =
+    folderStack.length > 1 ? folderStack[folderStack.length - 2] : undefined;
   const isBusy = isLoadingFolder || busyAction !== null;
+
+  // Keep latest state accessible inside the native OS drag-and-drop listener
+  const currentFolderRef = useRef<Folder | undefined>(currentFolder);
+  currentFolderRef.current = currentFolder;
+  const isBusyRef = useRef(isBusy);
+  isBusyRef.current = isBusy;
+  const draggedModRef = useRef<Mod | null>(draggedMod);
+  draggedModRef.current = draggedMod;
+  const activeTabRef = useRef<ActiveTab>(activeTab);
+  activeTabRef.current = activeTab;
 
   // Auto-dismiss finished status messages after 4 seconds (never while an operation is still running)
   useEffect(() => {
@@ -37,11 +65,20 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [status, busyAction]);
 
-  async function refreshDeployedMods(config: AppConfig = appConfig) {
+  async function refreshDeployedMods(config: AppConfig | null = appConfig) {
+    if (!config) return;
     const names = await invoke<string[]>("get_deployed_mods", {
       appConfig: config,
     });
     setDeployedMods(new Set(names));
+  }
+
+  async function refreshCollections(config: AppConfig | null = appConfig) {
+    if (!config) return;
+    const names = await invoke<string[]>("list_collections", {
+      appConfig: config,
+    });
+    setCollections(names.sort((a, b) => a.localeCompare(b)));
   }
 
   async function loadLibraryForConfig(config: AppConfig) {
@@ -51,6 +88,7 @@ function App() {
       const [root] = await Promise.all([
         invoke<Folder>("get_root_folder", { appConfig: config }),
         refreshDeployedMods(config),
+        refreshCollections(config),
       ]);
       const content = await invoke<LibraryItem[]>("get_items", { folder: root });
       setItems(content);
@@ -65,13 +103,227 @@ function App() {
   }
 
   async function handleSaveSettings(nextConfig: AppConfig) {
-    setAppConfig(nextConfig);
-    setShowSettings(false);
-    setStatus("Updated paths in memory");
-    await loadLibraryForConfig(nextConfig);
+    try {
+      setSettingsError(null);
+      setBusyAction({ kind: "settings" });
+      await invoke("save_app_config", { appConfig: nextConfig });
+      setAppConfig(nextConfig);
+      setShowSettings(false);
+      setStatus("Settings saved");
+      await loadLibraryForConfig(nextConfig);
+    } catch (err) {
+      setSettingsError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleCreateCollection(collectionName: string) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+      await invoke("create_collection", {
+        appConfig,
+        collectionName,
+      });
+      await refreshCollections();
+      setStatus(`Created collection "${collectionName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleAddModToCollection(collectionName: string, mod: Mod) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setModForCollection(null);
+      setBusyAction({ kind: "collection" });
+      await invoke("add_to_collection", {
+        appConfig,
+        collectionName,
+        modFile: mod,
+      });
+      setStatus(`Added ${mod.name} to "${collectionName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleCreateAndAddCollection(
+    collectionName: string,
+    mod: Mod
+  ) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setModForCollection(null);
+      setBusyAction({ kind: "collection" });
+      await invoke("create_collection", {
+        appConfig,
+        collectionName,
+      });
+      await invoke("add_to_collection", {
+        appConfig,
+        collectionName,
+        modFile: mod,
+      });
+      await refreshCollections();
+      setStatus(`Created "${collectionName}" and added ${mod.name}`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRemoveModFromCollection(
+    collectionName: string,
+    mod: Mod
+  ) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+      await invoke("remove_from_collection", {
+        appConfig,
+        collectionName,
+        modFile: mod,
+      });
+      setStatus(`Removed ${mod.name} from "${collectionName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleInstallCollection(
+    collection: Collection,
+    clearFirst: boolean
+  ) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+
+      if (clearFirst) {
+        setStatus(
+          `Clearing active mods before installing "${collection.name}"...`
+        );
+        await invoke("clear_all_mods", { appConfig });
+      }
+
+      for (let i = 0; i < collection.mods.length; i++) {
+        const mod = collection.mods[i];
+        setStatus(
+          `Installing "${collection.name}" (${i + 1}/${collection.mods.length}): ${mod.name}...`
+        );
+        await invoke("install_mod", {
+          appConfig,
+          modFile: mod,
+        });
+      }
+
+      await refreshDeployedMods();
+      setStatus(
+        `Installed collection "${collection.name}" (${collection.mods.length} mods)`
+      );
+    } catch (err) {
+      await refreshDeployedMods();
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleImportArchives(paths: string[]) {
+    const target = currentFolderRef.current;
+    if (!target || paths.length === 0) return;
+
+    const validPaths = paths.filter((p) => {
+      const lower = p.toLowerCase();
+      return lower.endsWith(".zip") || lower.endsWith(".rar");
+    });
+
+    if (validPaths.length === 0) {
+      setError("Only .zip and .rar archives can be imported.");
+      return;
+    }
+
+    try {
+      setError(null);
+      setShowImport(false);
+      setBusyAction({ kind: "import" });
+      setStatus(
+        `Importing ${validPaths.length} archive${validPaths.length > 1 ? "s" : ""} into ${target.name}...`
+      );
+
+      for (const archive of validPaths) {
+        await invoke("import_mod_archive", {
+          folder: target,
+          archive,
+        });
+      }
+
+      const content = await invoke<LibraryItem[]>("get_items", {
+        folder: target,
+      });
+      setItems(content);
+      setStatus(
+        `Imported ${validPaths.length} archive${validPaths.length > 1 ? "s" : ""}`
+      );
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleMoveMod(mod: Mod, targetFolder: Folder) {
+    if (!currentFolder || targetFolder.path === currentFolder.path) return;
+
+    try {
+      setError(null);
+      setModToMove(null);
+      setBusyAction({ kind: "move", modPath: mod.path, modName: mod.name });
+      setStatus(`Moving ${mod.name} to ${targetFolder.name}...`);
+
+      await invoke("move_mod", {
+        modFile: {
+          name: mod.name,
+          path: mod.path,
+          file_type: mod.file_type,
+        },
+        targetFolder,
+      });
+
+      const content = await invoke<LibraryItem[]>("get_items", {
+        folder: currentFolder,
+      });
+      setItems(content);
+      setStatus(`Moved ${mod.name} to "${targetFolder.name}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(String(err));
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleInstallMod(item: Extract<LibraryItem, { type: "mod" }>) {
+    if (!appConfig) return;
     try {
       setError(null);
       setBusyAction({ kind: "install", modPath: item.path, modName: item.name });
@@ -95,6 +347,7 @@ function App() {
   }
 
   async function handleUninstallMod(item: Extract<LibraryItem, { type: "mod" }>) {
+    if (!appConfig) return;
     try {
       setError(null);
       setBusyAction({
@@ -122,6 +375,7 @@ function App() {
   }
 
   async function handleClearAllMods() {
+    if (!appConfig) return;
     try {
       setError(null);
       setBusyAction({ kind: "clear" });
@@ -156,39 +410,129 @@ function App() {
   }
 
   async function handleRefresh() {
+    if (!appConfig) return;
     if (!currentFolder) {
       await loadLibraryForConfig(appConfig);
       return;
     }
-    await Promise.all([openFolder(currentFolder, false), refreshDeployedMods()]);
+    await Promise.all([
+      openFolder(currentFolder, false),
+      refreshDeployedMods(),
+      refreshCollections(),
+    ]);
   }
 
   async function goBack() {
     if (folderStack.length <= 1 || isLoadingFolder) return;
     const nextStack = folderStack.slice(0, -1);
-    const parentFolder = nextStack[nextStack.length - 1];
+    const parent = nextStack[nextStack.length - 1];
     setFolderStack(nextStack);
-    await openFolder(parentFolder, false);
+    await openFolder(parent, false);
   }
 
+  // Load persisted AppConfig on startup; if none exists yet, open first-run setup!
   useEffect(() => {
-    loadLibraryForConfig(DEFAULT_CONFIG);
+    async function init() {
+      try {
+        const saved = await invoke<AppConfig>("load_app_config");
+        setAppConfig(saved);
+        await loadLibraryForConfig(saved);
+      } catch {
+        setShowSettings(true);
+      } finally {
+        setIsInitializing(false);
+      }
+    }
+
+    init();
+  }, []);
+
+  // Native OS file drag & drop into currentFolder (only active on Library tab)
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (draggedModRef.current || activeTabRef.current !== "library") return;
+
+        if (event.payload.type === "enter") {
+          if (event.payload.paths.length > 0) {
+            setIsDraggingExternal(true);
+          }
+        } else if (event.payload.type === "leave") {
+          setIsDraggingExternal(false);
+        } else if (event.payload.type === "drop") {
+          setIsDraggingExternal(false);
+          if (!isBusyRef.current && event.payload.paths.length > 0) {
+            handleImportArchives(event.payload.paths);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, []);
 
   return (
     <main className="app">
+      {isDraggingExternal && currentFolder && activeTab === "library" && (
+        <div className="drag-overlay">
+          <div className="drag-overlay-box">
+            <span className="eyebrow">DROP ARCHIVES TO IMPORT</span>
+            <h2>Import into "{currentFolder.name}"</h2>
+            <span className="current-path">{currentFolder.path}</span>
+          </div>
+        </div>
+      )}
+
       <header className="topbar">
         <div className="title-block">
           <span className="eyebrow">CYBERPUNK 2077 // MOD MANAGER</span>
-          <h1>Mod Library</h1>
+          <div className="nav-tabs">
+            <button
+              className={`nav-tab ${activeTab === "library" ? "nav-tab-active" : ""}`}
+              onClick={() => setActiveTab("library")}
+              disabled={!appConfig}
+            >
+              Mod Library
+            </button>
+            <button
+              className={`nav-tab ${
+                activeTab === "collections" ? "nav-tab-active" : ""
+              }`}
+              onClick={() => setActiveTab("collections")}
+              disabled={!appConfig}
+            >
+              Collections
+              <span className="tab-count">{collections.length}</span>
+            </button>
+          </div>
         </div>
+
         <div className="topbar-actions">
-          <span className="deployed-counter">
-            {deployedMods.size} Active
-          </span>
+          <span className="deployed-counter">{deployedMods.size} Active</span>
+          {currentFolder && activeTab === "library" && (
+            <button
+              className="btn btn-accent"
+              disabled={isBusy}
+              onClick={() => setShowImport(true)}
+            >
+              {busyAction?.kind === "import" ? (
+                <span className="btn-busy">
+                  <span className="spinner" /> Importing...
+                </span>
+              ) : (
+                "+ Import Mod"
+              )}
+            </button>
+          )}
           <button
             className="btn btn-danger"
-            disabled={deployedMods.size === 0 || isBusy}
+            disabled={deployedMods.size === 0 || isBusy || !appConfig}
             onClick={handleClearAllMods}
           >
             {busyAction?.kind === "clear" ? (
@@ -199,7 +543,11 @@ function App() {
               "Clear All Mods"
             )}
           </button>
-          <button className="btn" disabled={isBusy} onClick={handleRefresh}>
+          <button
+            className="btn"
+            disabled={isBusy || !appConfig}
+            onClick={handleRefresh}
+          >
             {isLoadingFolder ? (
               <span className="btn-busy">
                 <span className="spinner" /> Loading
@@ -211,26 +559,15 @@ function App() {
           <button
             className="btn"
             disabled={busyAction !== null}
-            onClick={() => setShowSettings(true)}
+            onClick={() => {
+              setSettingsError(null);
+              setShowSettings(true);
+            }}
           >
             Settings
           </button>
         </div>
       </header>
-
-      <div className={`pathbar ${isBusy ? "pathbar-busy" : ""}`}>
-        <button
-          className="btn"
-          disabled={folderStack.length <= 1 || isLoadingFolder}
-          onClick={goBack}
-        >
-          ← Back
-        </button>
-        <span className="current-path">
-          {currentFolder ? currentFolder.path : appConfig.base_path}
-        </span>
-        {isBusy && <div className="progress-line" />}
-      </div>
 
       {error && (
         <div className="error-banner">
@@ -265,96 +602,271 @@ function App() {
         </div>
       )}
 
-      <ul className={`item-list ${isLoadingFolder ? "item-list-loading" : ""}`}>
-        {isLoadingFolder && items.length === 0 && (
-          <li className="empty-state">
-            <span className="btn-busy">
-              <span className="spinner" /> Scanning folder...
-            </span>
-          </li>
-        )}
-
-        {!isLoadingFolder && items.length === 0 && !error && (
-          <li className="empty-state">No folders or mods found here.</li>
-        )}
-
-        {items.map((item) => {
-          if (item.type === "folder") {
-            return (
-              <li
-                key={item.path}
-                className="item-row folder-row"
-                onClick={() => {
-                  if (!isLoadingFolder) {
-                    openFolder({ name: item.name, path: item.path });
-                  }
-                }}
-              >
-                <span className="badge folder-badge">DIR</span>
-                <span className="item-name">{item.name}</span>
-                <span className="item-action">Open →</span>
-              </li>
-            );
-          }
-
-          const isInstalled = deployedMods.has(item.name);
-          const isInstallingThis =
-            busyAction?.kind === "install" && busyAction.modPath === item.path;
-          const isUninstallingThis =
-            busyAction?.kind === "uninstall" && busyAction.modPath === item.path;
-
-          return (
-            <li
-              key={item.path}
-              className={`item-row mod-row ${isInstalled ? "mod-row-installed" : ""}`}
+      {isInitializing ? (
+        <div className="empty-state">
+          <span className="btn-busy">
+            <span className="spinner" /> Loading configuration...
+          </span>
+        </div>
+      ) : !appConfig ? (
+        <div className="empty-state">
+          Configure your Cyberpunk 2077 and Mods Library paths in Settings to
+          begin.
+        </div>
+      ) : activeTab === "library" ? (
+        <>
+          <div className={`pathbar ${isBusy ? "pathbar-busy" : ""}`}>
+            <button
+              className={`btn ${
+                parentFolder && dropTargetPath === parentFolder.path
+                  ? "drop-target-active"
+                  : ""
+              }`}
+              disabled={folderStack.length <= 1 || isLoadingFolder}
+              onClick={goBack}
+              onDragOver={(e) => {
+                if (!draggedMod || !parentFolder) return;
+                e.preventDefault();
+                setDropTargetPath(parentFolder.path);
+              }}
+              onDragLeave={() => {
+                if (parentFolder && dropTargetPath === parentFolder.path) {
+                  setDropTargetPath(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!draggedMod || !parentFolder) return;
+                e.preventDefault();
+                const mod = draggedMod;
+                setDraggedMod(null);
+                setDropTargetPath(null);
+                handleMoveMod(mod, parentFolder);
+              }}
+              title={
+                parentFolder
+                  ? `Click to go back, or drop a mod here to move to "${parentFolder.name}"`
+                  : undefined
+              }
             >
-              <span className="badge mod-badge">
-                {item.file_type.type.toUpperCase()}
-              </span>
-              <span className="item-name">{item.name}</span>
-              {isInstalled && (
-                <span className="badge installed-badge">INSTALLED</span>
-              )}
-              <div className="row-actions">
-                <button
-                  className={`btn ${isInstalled ? "" : "btn-accent"}`}
-                  disabled={busyAction !== null}
-                  onClick={() => handleInstallMod(item)}
-                >
-                  {isInstallingThis ? (
-                    <span className="btn-busy">
-                      <span className="spinner" /> Installing...
-                    </span>
-                  ) : isInstalled ? (
-                    "Reinstall"
-                  ) : (
-                    "Install"
-                  )}
-                </button>
-                {isInstalled && (
-                  <button
-                    className="btn btn-danger"
-                    disabled={busyAction !== null}
-                    onClick={() => handleUninstallMod(item)}
+              ← Back
+            </button>
+            <span className="current-path">
+              {currentFolder ? currentFolder.path : appConfig.base_path}
+            </span>
+            {isBusy && <div className="progress-line" />}
+          </div>
+
+          <ul
+            className={`item-list ${isLoadingFolder ? "item-list-loading" : ""}`}
+          >
+            {isLoadingFolder && items.length === 0 && (
+              <li className="empty-state">
+                <span className="btn-busy">
+                  <span className="spinner" /> Scanning folder...
+                </span>
+              </li>
+            )}
+
+            {!isLoadingFolder && items.length === 0 && !error && (
+              <li className="empty-state">
+                No folders or mods found here. Drag & drop a .zip or .rar
+                archive to import!
+              </li>
+            )}
+
+            {items.map((item) => {
+              if (item.type === "folder") {
+                const isDropTarget = dropTargetPath === item.path;
+                return (
+                  <li
+                    key={item.path}
+                    className={`item-row folder-row ${
+                      isDropTarget ? "drop-target-active" : ""
+                    }`}
+                    onClick={() => {
+                      if (!isLoadingFolder) {
+                        openFolder({ name: item.name, path: item.path });
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      if (!draggedMod) return;
+                      e.preventDefault();
+                      setDropTargetPath(item.path);
+                    }}
+                    onDragLeave={() => {
+                      if (dropTargetPath === item.path) {
+                        setDropTargetPath(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!draggedMod) return;
+                      e.preventDefault();
+                      const mod = draggedMod;
+                      setDraggedMod(null);
+                      setDropTargetPath(null);
+                      handleMoveMod(mod, { name: item.name, path: item.path });
+                    }}
                   >
-                    {isUninstallingThis ? (
-                      <span className="btn-busy">
-                        <span className="spinner" /> Removing...
-                      </span>
-                    ) : (
-                      "Uninstall"
+                    <span className="badge folder-badge">DIR</span>
+                    <span className="item-name">{item.name}</span>
+                    <span className="item-action">
+                      {isDropTarget ? "Drop to Move Here" : "Open →"}
+                    </span>
+                  </li>
+                );
+              }
+
+              const modObj: Mod = {
+                name: item.name,
+                path: item.path,
+                file_type: item.file_type,
+              };
+              const isInstalled = deployedMods.has(item.name);
+              const isInstallingThis =
+                busyAction?.kind === "install" &&
+                busyAction.modPath === item.path;
+              const isUninstallingThis =
+                busyAction?.kind === "uninstall" &&
+                busyAction.modPath === item.path;
+              const isMovingThis =
+                busyAction?.kind === "move" && busyAction.modPath === item.path;
+              const isDraggingThis = draggedMod?.path === item.path;
+
+              return (
+                <li
+                  key={item.path}
+                  draggable={busyAction === null}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", item.path);
+                    setDraggedMod(modObj);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedMod(null);
+                    setDropTargetPath(null);
+                  }}
+                  className={`item-row mod-row ${
+                    isInstalled ? "mod-row-installed" : ""
+                  } ${isDraggingThis ? "mod-row-dragging" : ""}`}
+                >
+                  <span
+                    className="drag-handle"
+                    title="Drag onto a folder to move"
+                  >
+                    ⋮⋮
+                  </span>
+                  <span className="badge mod-badge">
+                    {item.file_type.type.toUpperCase()}
+                  </span>
+                  <span className="item-name">{item.name}</span>
+                  {isInstalled && (
+                    <span className="badge installed-badge">INSTALLED</span>
+                  )}
+                  <div className="row-actions">
+                    <button
+                      className="btn"
+                      disabled={busyAction !== null}
+                      onClick={() => setModForCollection(modObj)}
+                      title="Add this mod to a Collection"
+                    >
+                      + Pack
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={busyAction !== null}
+                      onClick={() => setModToMove(modObj)}
+                    >
+                      {isMovingThis ? (
+                        <span className="btn-busy">
+                          <span className="spinner" /> Moving...
+                        </span>
+                      ) : (
+                        "Move"
+                      )}
+                    </button>
+                    <button
+                      className={`btn ${isInstalled ? "" : "btn-accent"}`}
+                      disabled={busyAction !== null}
+                      onClick={() => handleInstallMod(item)}
+                    >
+                      {isInstallingThis ? (
+                        <span className="btn-busy">
+                          <span className="spinner" /> Installing...
+                        </span>
+                      ) : isInstalled ? (
+                        "Reinstall"
+                      ) : (
+                        "Install"
+                      )}
+                    </button>
+                    {isInstalled && (
+                      <button
+                        className="btn btn-danger"
+                        disabled={busyAction !== null}
+                        onClick={() => handleUninstallMod(item)}
+                      >
+                        {isUninstallingThis ? (
+                          <span className="btn-busy">
+                            <span className="spinner" /> Removing...
+                          </span>
+                        ) : (
+                          "Uninstall"
+                        )}
+                      </button>
                     )}
-                  </button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : (
+        <CollectionsView
+          appConfig={appConfig}
+          collections={collections}
+          deployedMods={deployedMods}
+          isBusy={isBusy}
+          onCreateCollection={handleCreateCollection}
+          onRemoveModFromCollection={handleRemoveModFromCollection}
+          onInstallCollection={handleInstallCollection}
+          onError={(msg) => setError(msg)}
+        />
+      )}
+
+      {modForCollection && (
+        <AddToCollectionModal
+          mod={modForCollection}
+          collections={collections}
+          onAddToExisting={handleAddModToCollection}
+          onCreateAndAdd={handleCreateAndAddCollection}
+          onClose={() => setModForCollection(null)}
+        />
+      )}
+
+      {modToMove && currentFolder && appConfig && (
+        <MoveModModal
+          appConfig={appConfig}
+          mod={modToMove}
+          currentModFolder={currentFolder}
+          onMove={handleMoveMod}
+          onClose={() => setModToMove(null)}
+        />
+      )}
+
+      {showImport && currentFolder && (
+        <ImportModal
+          targetFolder={currentFolder}
+          onImportPaths={handleImportArchives}
+          onClose={() => setShowImport(false)}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal
           config={appConfig}
+          isFirstRun={appConfig === null}
+          isSaving={busyAction?.kind === "settings"}
+          errorMessage={settingsError}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}
         />
