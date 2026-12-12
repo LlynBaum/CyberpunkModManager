@@ -31,12 +31,11 @@ pub async fn list_collections(app_config: AppConfig) -> Result<Vec<String>, Stri
 #[tauri::command]
 pub async fn get_collection(app_config: AppConfig, collection_name: String) -> Result<Collection, String> {
     let collection_file = get_collection_file(&app_config.base_path);
-    let mut collections = load_collections(&collection_file)?;
-    // collections mpa won't be persisted, so we just use remove to steal ownership
-    if let Some(collection) = collections.remove(&collection_name) {
+    let collections = load_collections(&collection_file)?;
+    if let Some(collection) = collections.get(&collection_name) {
         return Ok(Collection {
             name: collection_name,
-            mods: collection
+            mods: collection.clone()
         });
     }
 
@@ -79,14 +78,17 @@ pub async fn remove_from_collection(app_config: AppConfig, collection_name: Stri
 
 pub fn update_mod_name_in_collections(app_config: &AppConfig, old_mod: &Mod, new_mod: &Mod) -> Result<(), String> {
     let collection_file = get_collection_file(&app_config.base_path);
-    let collection_list = get_all_collection_names(&app_config)?;
+    let mut collections = load_collections(&collection_file)?;
 
-    for collection_name in collection_list {
-        let collection = load_collections(&collection_file)?;
+    for mod_list in collections.values_mut() {
+        for m in mod_list.iter_mut() {
+            if m.path == old_mod.path {
+                *m = new_mod.clone(); // `*m` overwrites the Mod in-place!
+            }
+        }
     }
-
-    // loop and load each one update all mods in it and save again
-
+    
+    write_collection(&collection_file, &collections)?;
     Ok(())
 }
 

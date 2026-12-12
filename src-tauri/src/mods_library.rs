@@ -15,7 +15,7 @@ pub enum LibraryItem {
     Mod(Mod),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Mod {
     pub name: String,
     pub path: PathBuf,
@@ -110,7 +110,7 @@ pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), 
 }
 
 #[tauri::command]
-pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String> {
+pub async fn move_mod(app_config: AppConfig, mod_file: Mod, target_folder: Folder) -> Result<(), String> {
     let dest = target_folder.path.join(&mod_file.path.file_name().unwrap());
 
     if mod_file.path == dest {
@@ -126,8 +126,12 @@ pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String
         std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
     }
 
-    // TODO: update collection
-
+    let new_mod = Mod {
+        name: mod_file.name.clone(),
+        path: dest,
+        file_type: mod_file.file_type.clone(),
+    };
+    update_mod_name_in_collections(&app_config, &mod_file, &new_mod)?;
     Ok(())
 }
 
@@ -157,7 +161,7 @@ pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: 
 #[tauri::command]
 pub async fn delete_mod_archive(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     check_is_deployed(&app_config, &mod_file)?;
-    std::fs::remove_file(mod_file.path).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
 
     // TODO: update collection
 
@@ -174,7 +178,7 @@ pub async fn create_folder(folder: Folder, new_folder: String) -> Result<(), Str
 #[tauri::command]
 pub async fn delete_folder(app_config: AppConfig, folder: Folder) -> Result<(), String> {
     check_folder_not_deployed(&app_config, &folder)?;
-    std::fs::remove_dir_all(folder.path).map_err(|e| e.to_string())?;
+    std::fs::remove_dir_all(&folder.path).map_err(|e| e.to_string())?;
 
     // TODO: update collection
 
