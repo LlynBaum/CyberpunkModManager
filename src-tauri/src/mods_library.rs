@@ -1,8 +1,8 @@
-use std::fmt::format;
 use std::fs::{create_dir_all, read_dir, rename};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
 use crate::app_config::AppConfig;
+use crate::collections::update_mod_name_in_collections;
 use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{check_is_deployed, deploy_mod};
@@ -134,17 +134,22 @@ pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String
 #[tauri::command]
 pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: String) -> Result<(), String> {
     check_is_deployed(&app_config, &mod_file)?;
-    let extension = match mod_file.file_type {
+    let extension = match &mod_file.file_type {
         ModFileType::Zip => "zip".to_string(),
         ModFileType::Rar => "rar".to_string(),
-        ModFileType::Unknown(ext) => ext
+        ModFileType::Unknown(ext) => ext.clone()
     };
 
     let mut new_path = mod_file.path.clone();
     new_path.set_file_name(format!("{}.{}", new_name, extension));
     rename_save(&mod_file.path, &new_path)?;
 
-    // TODO: update collection
+    let new_mod = Mod {
+        name: new_name,
+        path: new_path,
+        file_type: get_file_type(&extension),
+    };
+    update_mod_name_in_collections(&app_config, &mod_file, &new_mod)?;
 
     Ok(())
 }
