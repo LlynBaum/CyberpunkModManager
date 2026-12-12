@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "../tauri";
 import { AppConfig, Folder, LibraryItem, Mod } from "../types";
 
 interface MoveModModalProps {
@@ -30,14 +30,14 @@ export function MoveModModal({
     try {
       setLoading(true);
       setModalError(null);
-      const items = await invoke<LibraryItem[]>("get_items", { folder });
+      const items = await invokeCommand<LibraryItem[]>("get_items", { folder });
       const dirs = items
         .filter((i): i is Extract<LibraryItem, { type: "folder" }> => i.type === "folder")
         .map((i) => ({ name: i.name, path: i.path }));
       setSubfolders(dirs);
       setBrowseStack(nextStack);
     } catch (err) {
-      setModalError(String(err));
+      setModalError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -46,10 +46,10 @@ export function MoveModModal({
   useEffect(() => {
     async function init() {
       try {
-        const root = await invoke<Folder>("get_root_folder", { appConfig });
+        const root = await invokeCommand<Folder>("get_root_folder", { appConfig });
         await loadSubfolders(root, [root]);
       } catch (err) {
-        setModalError(String(err));
+        setModalError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       }
     }

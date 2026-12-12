@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "../tauri";
 import { AppConfig, Collection, Mod } from "../types";
 
 interface CollectionsViewProps {
@@ -40,14 +40,14 @@ export function CollectionsView({
   async function loadSelectedCollection(name: string) {
     try {
       setLoadingDetail(true);
-      const data = await invoke<Collection>("get_collection", {
+      const data = await invokeCommand<Collection>("get_collection", {
         appConfig,
         collectionName: name,
       });
       setActiveCollection(data);
     } catch (err) {
       setActiveCollection(null);
-      onError(String(err));
+      onError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingDetail(false);
     }

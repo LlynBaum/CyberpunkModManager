@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AddToCollectionModal } from "./components/AddToCollectionModal";
 import { CollectionsView } from "./components/CollectionsView";
 import { ImportModal } from "./components/ImportModal";
 import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { invokeCommand } from "./tauri";
 import { AppConfig, Collection, Folder, LibraryItem, Mod } from "./types";
 import "./App.css";
+
+function formatErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 type ActiveTab = "library" | "collections";
 
@@ -67,7 +71,7 @@ function App() {
 
   async function refreshDeployedMods(config: AppConfig | null = appConfig) {
     if (!config) return;
-    const names = await invoke<string[]>("get_deployed_mods", {
+    const names = await invokeCommand<string[]>("get_deployed_mods", {
       appConfig: config,
     });
     setDeployedMods(new Set(names));
@@ -75,7 +79,7 @@ function App() {
 
   async function refreshCollections(config: AppConfig | null = appConfig) {
     if (!config) return;
-    const names = await invoke<string[]>("list_collections", {
+    const names = await invokeCommand<string[]>("list_collections", {
       appConfig: config,
     });
     setCollections(names.sort((a, b) => a.localeCompare(b)));
@@ -86,17 +90,19 @@ function App() {
       setIsLoadingFolder(true);
       setError(null);
       const [root] = await Promise.all([
-        invoke<Folder>("get_root_folder", { appConfig: config }),
+        invokeCommand<Folder>("get_root_folder", { appConfig: config }),
         refreshDeployedMods(config),
         refreshCollections(config),
       ]);
-      const content = await invoke<LibraryItem[]>("get_items", { folder: root });
+      const content = await invokeCommand<LibraryItem[]>("get_items", {
+        folder: root,
+      });
       setItems(content);
       setFolderStack([root]);
     } catch (err) {
       setFolderStack([]);
       setItems([]);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setIsLoadingFolder(false);
     }
@@ -106,13 +112,13 @@ function App() {
     try {
       setSettingsError(null);
       setBusyAction({ kind: "settings" });
-      await invoke("save_app_config", { appConfig: nextConfig });
+      await invokeCommand("save_app_config", { appConfig: nextConfig });
       setAppConfig(nextConfig);
       setShowSettings(false);
       setStatus("Settings saved");
       await loadLibraryForConfig(nextConfig);
     } catch (err) {
-      setSettingsError(String(err));
+      setSettingsError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -123,7 +129,7 @@ function App() {
     try {
       setError(null);
       setBusyAction({ kind: "collection" });
-      await invoke("create_collection", {
+      await invokeCommand("create_collection", {
         appConfig,
         collectionName,
       });
@@ -131,7 +137,7 @@ function App() {
       setStatus(`Created collection "${collectionName}"`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -143,7 +149,7 @@ function App() {
       setError(null);
       setModForCollection(null);
       setBusyAction({ kind: "collection" });
-      await invoke("add_to_collection", {
+      await invokeCommand("add_to_collection", {
         appConfig,
         collectionName,
         modFile: mod,
@@ -151,7 +157,7 @@ function App() {
       setStatus(`Added ${mod.name} to "${collectionName}"`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -166,11 +172,11 @@ function App() {
       setError(null);
       setModForCollection(null);
       setBusyAction({ kind: "collection" });
-      await invoke("create_collection", {
+      await invokeCommand("create_collection", {
         appConfig,
         collectionName,
       });
-      await invoke("add_to_collection", {
+      await invokeCommand("add_to_collection", {
         appConfig,
         collectionName,
         modFile: mod,
@@ -179,7 +185,7 @@ function App() {
       setStatus(`Created "${collectionName}" and added ${mod.name}`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -193,7 +199,7 @@ function App() {
     try {
       setError(null);
       setBusyAction({ kind: "collection" });
-      await invoke("remove_from_collection", {
+      await invokeCommand("remove_from_collection", {
         appConfig,
         collectionName,
         modFile: mod,
@@ -201,7 +207,7 @@ function App() {
       setStatus(`Removed ${mod.name} from "${collectionName}"`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -220,7 +226,7 @@ function App() {
         setStatus(
           `Clearing active mods before installing "${collection.name}"...`
         );
-        await invoke("clear_all_mods", { appConfig });
+        await invokeCommand("clear_all_mods", { appConfig });
       }
 
       for (let i = 0; i < collection.mods.length; i++) {
@@ -228,7 +234,7 @@ function App() {
         setStatus(
           `Installing "${collection.name}" (${i + 1}/${collection.mods.length}): ${mod.name}...`
         );
-        await invoke("install_mod", {
+        await invokeCommand("install_mod", {
           appConfig,
           modFile: mod,
         });
@@ -241,7 +247,7 @@ function App() {
     } catch (err) {
       await refreshDeployedMods();
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -262,6 +268,7 @@ function App() {
     }
 
     try {
+      isBusyRef.current = true;
       setError(null);
       setShowImport(false);
       setBusyAction({ kind: "import" });
@@ -270,13 +277,13 @@ function App() {
       );
 
       for (const archive of validPaths) {
-        await invoke("import_mod_archive", {
+        await invokeCommand("import_mod_archive", {
           folder: target,
           archive,
         });
       }
 
-      const content = await invoke<LibraryItem[]>("get_items", {
+      const content = await invokeCommand<LibraryItem[]>("get_items", {
         folder: target,
       });
       setItems(content);
@@ -285,8 +292,9 @@ function App() {
       );
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
+      isBusyRef.current = false;
       setBusyAction(null);
     }
   }
@@ -300,7 +308,7 @@ function App() {
       setBusyAction({ kind: "move", modPath: mod.path, modName: mod.name });
       setStatus(`Moving ${mod.name} to ${targetFolder.name}...`);
 
-      await invoke("move_mod", {
+      await invokeCommand("move_mod", {
         modFile: {
           name: mod.name,
           path: mod.path,
@@ -309,14 +317,14 @@ function App() {
         targetFolder,
       });
 
-      const content = await invoke<LibraryItem[]>("get_items", {
+      const content = await invokeCommand<LibraryItem[]>("get_items", {
         folder: currentFolder,
       });
       setItems(content);
       setStatus(`Moved ${mod.name} to "${targetFolder.name}"`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -328,7 +336,7 @@ function App() {
       setError(null);
       setBusyAction({ kind: "install", modPath: item.path, modName: item.name });
       setStatus(`Unpacking & installing ${item.name}...`);
-      await invoke("install_mod", {
+      await invokeCommand("install_mod", {
         appConfig,
         modFile: {
           name: item.name,
@@ -340,7 +348,7 @@ function App() {
       setStatus(`Installed ${item.name}`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -356,7 +364,7 @@ function App() {
         modName: item.name,
       });
       setStatus(`Uninstalling ${item.name}...`);
-      await invoke("uninstall_mod", {
+      await invokeCommand("uninstall_mod", {
         appConfig,
         modFile: {
           name: item.name,
@@ -368,7 +376,7 @@ function App() {
       setStatus(`Uninstalled ${item.name}`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -380,14 +388,14 @@ function App() {
       setError(null);
       setBusyAction({ kind: "clear" });
       setStatus("Clearing all deployed mods...");
-      await invoke("clear_all_mods", {
+      await invokeCommand("clear_all_mods", {
         appConfig,
       });
       await refreshDeployedMods();
       setStatus("Cleared all mods from game directory");
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -397,13 +405,15 @@ function App() {
     try {
       setIsLoadingFolder(true);
       setError(null);
-      const content = await invoke<LibraryItem[]>("get_items", { folder });
+      const content = await invokeCommand<LibraryItem[]>("get_items", {
+        folder,
+      });
       setItems(content);
       if (pushToStack) {
         setFolderStack((prev) => [...prev, folder]);
       }
     } catch (err) {
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setIsLoadingFolder(false);
     }
@@ -434,7 +444,7 @@ function App() {
   useEffect(() => {
     async function init() {
       try {
-        const saved = await invoke<AppConfig>("load_app_config");
+        const saved = await invokeCommand<AppConfig>("load_app_config");
         setAppConfig(saved);
         await loadLibraryForConfig(saved);
       } catch {
@@ -449,11 +459,18 @@ function App() {
 
   // Native OS file drag & drop into currentFolder (only active on Library tab)
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
 
     getCurrentWebview()
       .onDragDropEvent((event) => {
-        if (draggedModRef.current || activeTabRef.current !== "library") return;
+        if (
+          cancelled ||
+          draggedModRef.current ||
+          activeTabRef.current !== "library"
+        ) {
+          return;
+        }
 
         if (event.payload.type === "enter") {
           if (event.payload.paths.length > 0) {
@@ -469,10 +486,15 @@ function App() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
