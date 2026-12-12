@@ -1,7 +1,8 @@
 use std::fs::{read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
-use crate::staging::{get_mod_paths};
+use crate::deploy;
+use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{deploy_mod};
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +102,20 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
 pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;
     deploy_mod(&app_config, &mod_file, &files)
+}
+
+#[tauri::command]
+pub fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    deploy::uninstall_mod(&app_config, &mod_file)?;
+    remove_staged_mod(&app_config.base_path, &mod_file.name)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
+    deploy::clear_all_mods(&app_config)?;
+    clear_staged_mod(&app_config.base_path)?;
+    Ok(())
 }
 
 fn get_file_type(extension: &str) -> ModFileType {

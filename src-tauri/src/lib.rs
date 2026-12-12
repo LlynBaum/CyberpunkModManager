@@ -10,9 +10,9 @@ pub fn run() {
             mods_library::get_root_folder,
             mods_library::get_items,
             mods_library::install_mod,
+            mods_library::uninstall_mod,
+            mods_library::clear_all_mods,
             deploy::get_deployed_mods,
-            deploy::uninstall_mod,
-            deploy::clear_all_mods
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

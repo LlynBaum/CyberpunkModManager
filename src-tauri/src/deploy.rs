@@ -2,18 +2,17 @@ use std::collections::HashMap;
 use std::fs::{copy, create_dir_all, hard_link};
 use std::path::PathBuf;
 use crate::mods_library::{AppConfig, Mod};
-use crate::staging::get_stating_dir;
+use crate::staging::get_staging_dir;
 
 #[tauri::command]
 pub fn get_deployed_mods(app_config: AppConfig) -> Result<Vec<String>, String> {
-    let stating_path = get_stating_dir(&app_config.base_path);
+    let stating_path = get_staging_dir(&app_config.base_path);
     let deployed_map = load_deploy_file(&stating_path)?;
     Ok(deployed_map.keys().cloned().collect::<Vec<String>>())
 }
 
-#[tauri::command]
-pub fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
-    let stating_path = get_stating_dir(&app_config.base_path);
+pub fn uninstall_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
+    let stating_path = get_staging_dir(&app_config.base_path);
     let mut deployed_map = load_deploy_file(&stating_path)?;
 
     if let Some(files) = deployed_map.remove(&mod_file.name) {
@@ -24,9 +23,8 @@ pub fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String>
     Ok(())
 }
 
-#[tauri::command]
-pub fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
-    let stating_path = get_stating_dir(&app_config.base_path);
+pub fn clear_all_mods(app_config: &AppConfig) -> Result<(), String> {
+    let stating_path = get_staging_dir(&app_config.base_path);
     let deployed_map = load_deploy_file(&stating_path)?;
 
     for files in deployed_map.values() {
@@ -49,7 +47,7 @@ fn delete_all_files(app_config: &AppConfig, files: &Vec<PathBuf>) -> Result<(), 
 }
 
 pub fn deploy_mod(app_config: &AppConfig, mod_file: &Mod, files: &Vec<PathBuf>) -> Result<(), String> {
-    let stating_path = get_stating_dir(&app_config.base_path);
+    let stating_path = get_staging_dir(&app_config.base_path);
 
     for file in files {
         let src_path = stating_path.join(&mod_file.name).join(file);
