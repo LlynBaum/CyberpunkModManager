@@ -3,6 +3,7 @@ mod staging;
 mod deploy;
 mod extractors;
 mod collections;
+mod app_config;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -22,6 +23,8 @@ pub fn run() {
             collections::get_collection,
             collections::add_to_collection,
             collections::remove_from_collection,
+            app_config::load_app_config,
+            app_config::save_app_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

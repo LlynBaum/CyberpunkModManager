@@ -1,6 +1,7 @@
 use std::fs::{read_dir};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
+use crate::app_config::AppConfig;
 use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{deploy_mod};
@@ -24,12 +25,6 @@ pub struct Mod {
 pub struct Folder {
     pub name: String,
     pub path: PathBuf,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct AppConfig {
-    pub game_path: PathBuf,
-    pub base_path: PathBuf,
 }
 
 #[tauri::command]
@@ -91,7 +86,6 @@ pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
     items
 }
 
-
 #[tauri::command]
 pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), String> {
     if !archive.is_file() {
@@ -129,6 +123,8 @@ pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String
     Ok(())
 }
 
+// TODO: rename_mod_archive, delete_mod_archive, create_folder, move_folder, delete_folder, rename_folder
+
 #[tauri::command]
 pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;
@@ -148,6 +144,8 @@ pub async fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
     clear_staged_mod(&app_config.base_path)?;
     Ok(())
 }
+
+// TODO: compact mod, choose a folder and put all zips from this folder into one big zip.
 
 fn get_file_type(extension: &str) -> ModFileType {
     match extension {

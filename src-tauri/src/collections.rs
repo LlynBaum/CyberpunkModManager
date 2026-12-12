@@ -1,7 +1,8 @@
 use std::fs::{create_dir_all, read_dir};
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
-use crate::mods_library::{AppConfig, Mod};
+use crate::app_config::AppConfig;
+use crate::mods_library::{Mod};
 
 #[derive(Serialize, Deserialize)]
 pub struct Collection {

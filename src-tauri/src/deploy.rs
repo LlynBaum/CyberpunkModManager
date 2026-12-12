@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::fs::{copy, create_dir_all, hard_link};
 use std::path::PathBuf;
-use crate::mods_library::{AppConfig, Mod};
+use crate::app_config::AppConfig;
+use crate::mods_library::{Mod};
 use crate::staging::get_staging_dir;
 
 #[tauri::command]
