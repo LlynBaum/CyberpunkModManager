@@ -93,7 +93,7 @@ pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
 
 
 #[tauri::command]
-pub async  fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), String> {
+pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), String> {
     if !archive.is_file() {
         return Err("Tried to import something else then a fil.".to_string())
     }
@@ -108,6 +108,22 @@ pub async  fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(),
     if std::fs::rename(&archive, &dest).is_err() {
         std::fs::copy(&archive, &dest).map_err(|e| e.to_string())?;
         std::fs::remove_file(&archive).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String> {
+    let dest = target_folder.path.join(&mod_file.path.file_name().unwrap());
+
+    if mod_file.path == dest {
+        return Ok(());
+    }
+
+    if std::fs::rename(&mod_file.path, &dest).is_err() {
+        std::fs::copy(&mod_file.path, &dest).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
     }
 
     Ok(())
