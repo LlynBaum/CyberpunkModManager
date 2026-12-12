@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { AddToCollectionModal } from "./components/AddToCollectionModal";
 import { CollectionsView } from "./components/CollectionsView";
+import { ConfirmModal } from "./components/ConfirmModal";
 import { ImportModal } from "./components/ImportModal";
 import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { TextPromptModal } from "./components/TextPromptModal";
 import { invokeCommand } from "./tauri";
 import { AppConfig, Collection, Folder, LibraryItem, Mod } from "./types";
 import "./App.css";
@@ -19,10 +21,20 @@ type BusyAction =
   | { kind: "install"; modPath: string; modName: string }
   | { kind: "uninstall"; modPath: string; modName: string }
   | { kind: "move"; modPath: string; modName: string }
+  | { kind: "library_op" }
   | { kind: "collection" }
   | { kind: "settings" }
   | { kind: "clear" }
   | { kind: "import" };
+
+type PromptState =
+  | { kind: "create_folder" }
+  | { kind: "rename_folder"; folder: Folder }
+  | { kind: "rename_mod"; mod: Mod };
+
+type ConfirmState =
+  | { kind: "delete_folder"; folder: Folder }
+  | { kind: "delete_mod"; mod: Mod };
 
 function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("library");
@@ -33,6 +45,9 @@ function App() {
   const [showImport, setShowImport] = useState(false);
   const [modToMove, setModToMove] = useState<Mod | null>(null);
   const [modForCollection, setModForCollection] = useState<Mod | null>(null);
+  const [promptState, setPromptState] = useState<PromptState | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const [collections, setCollections] = useState<string[]>([]);
   const [draggedMod, setDraggedMod] = useState<Mod | null>(null);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
@@ -60,6 +75,14 @@ function App() {
   const activeTabRef = useRef<ActiveTab>(activeTab);
   activeTabRef.current = activeTab;
 
+  // Close any open `⋯` row action menu when clicking anywhere outside
+  useEffect(() => {
+    if (!openMenuPath) return;
+    const close = () => setOpenMenuPath(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [openMenuPath]);
+
   // Auto-dismiss finished status messages after 4 seconds (never while an operation is still running)
   useEffect(() => {
     if (!status || busyAction !== null) return;
@@ -83,6 +106,14 @@ function App() {
       appConfig: config,
     });
     setCollections(names.sort((a, b) => a.localeCompare(b)));
+  }
+
+  async function reloadCurrentFolder() {
+    if (!currentFolder) return;
+    const content = await invokeCommand<LibraryItem[]>("get_items", {
+      folder: currentFolder,
+    });
+    setItems(content);
   }
 
   async function loadLibraryForConfig(config: AppConfig) {
@@ -119,6 +150,99 @@ function App() {
       await loadLibraryForConfig(nextConfig);
     } catch (err) {
       setSettingsError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleCreateFolder(newFolderName: string) {
+    if (!currentFolder) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "library_op" });
+      await invokeCommand("create_folder", {
+        folder: currentFolder,
+        newFolder: newFolderName,
+      });
+      await reloadCurrentFolder();
+      setStatus(`Created folder "${newFolderName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRenameFolder(folder: Folder, newName: string) {
+    try {
+      setError(null);
+      setBusyAction({ kind: "library_op" });
+      await invokeCommand("rename_folder", {
+        appConfig,
+        folder,
+        newName,
+      });
+      await reloadCurrentFolder();
+      setStatus(`Renamed folder "${folder.name}" to "${newName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteFolder(folder: Folder) {
+    try {
+      setError(null);
+      setBusyAction({ kind: "library_op" });
+      await invokeCommand("delete_folder", {
+        appConfig,
+        folder,
+      });
+      await reloadCurrentFolder();
+      setStatus(`Deleted folder "${folder.name}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRenameMod(mod: Mod, newName: string) {
+    try {
+      setError(null);
+      setBusyAction({ kind: "library_op" });
+      await invokeCommand("rename_mod_archive", {
+        appConfig,
+        modFile: mod,
+        newName,
+      });
+      await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
+      setStatus(`Renamed "${mod.name}" to "${newName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteMod(mod: Mod) {
+    try {
+      setError(null);
+      setBusyAction({ kind: "library_op" });
+      await invokeCommand("delete_mod_archive", {
+        appConfig,
+        modFile: mod,
+      });
+      await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
+      setStatus(`Deleted "${mod.name}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -309,6 +433,7 @@ function App() {
       setStatus(`Moving ${mod.name} to ${targetFolder.name}...`);
 
       await invokeCommand("move_mod", {
+        appConfig,
         modFile: {
           name: mod.name,
           path: mod.path,
@@ -317,10 +442,7 @@ function App() {
         targetFolder,
       });
 
-      const content = await invokeCommand<LibraryItem[]>("get_items", {
-        folder: currentFolder,
-      });
-      setItems(content);
+      await reloadCurrentFolder();
       setStatus(`Moved ${mod.name} to "${targetFolder.name}"`);
     } catch (err) {
       setStatus(null);
@@ -376,7 +498,7 @@ function App() {
       setStatus(`Uninstalled ${item.name}`);
     } catch (err) {
       setStatus(null);
-      setError(formatErr(err));
+      setError(String(err));
     } finally {
       setBusyAction(null);
     }
@@ -675,6 +797,15 @@ function App() {
             <span className="current-path">
               {currentFolder ? currentFolder.path : appConfig.base_path}
             </span>
+            {currentFolder && (
+              <button
+                className="btn pathbar-new-folder"
+                disabled={isBusy}
+                onClick={() => setPromptState({ kind: "create_folder" })}
+              >
+                + New Folder
+              </button>
+            )}
             {isBusy && <div className="progress-line" />}
           </div>
 
@@ -691,14 +822,17 @@ function App() {
 
             {!isLoadingFolder && items.length === 0 && !error && (
               <li className="empty-state">
-                No folders or mods found here. Drag & drop a .zip or .rar
-                archive to import!
+                No folders or mods found here. Create a folder or drag & drop a
+                .zip / .rar archive to import!
               </li>
             )}
 
             {items.map((item) => {
               if (item.type === "folder") {
+                const folderObj: Folder = { name: item.name, path: item.path };
                 const isDropTarget = dropTargetPath === item.path;
+                const isMenuOpen = openMenuPath === item.path;
+
                 return (
                   <li
                     key={item.path}
@@ -707,7 +841,7 @@ function App() {
                     }`}
                     onClick={() => {
                       if (!isLoadingFolder) {
-                        openFolder({ name: item.name, path: item.path });
+                        openFolder(folderObj);
                       }
                     }}
                     onDragOver={(e) => {
@@ -726,7 +860,7 @@ function App() {
                       const mod = draggedMod;
                       setDraggedMod(null);
                       setDropTargetPath(null);
-                      handleMoveMod(mod, { name: item.name, path: item.path });
+                      handleMoveMod(mod, folderObj);
                     }}
                   >
                     <span className="badge folder-badge">DIR</span>
@@ -734,6 +868,52 @@ function App() {
                     <span className="item-action">
                       {isDropTarget ? "Drop to Move Here" : "Open →"}
                     </span>
+                    <div
+                      className="menu-anchor"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        disabled={isBusy}
+                        onClick={() =>
+                          setOpenMenuPath(isMenuOpen ? null : item.path)
+                        }
+                        title="Folder options"
+                      >
+                        ⋯
+                      </button>
+                      {isMenuOpen && (
+                        <div className="dropdown-menu">
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              setPromptState({
+                                kind: "rename_folder",
+                                folder: folderObj,
+                              });
+                            }}
+                          >
+                            Rename Folder
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-item dropdown-item-danger"
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              setConfirmState({
+                                kind: "delete_folder",
+                                folder: folderObj,
+                              });
+                            }}
+                          >
+                            Delete Folder
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </li>
                 );
               }
@@ -753,6 +933,7 @@ function App() {
               const isMovingThis =
                 busyAction?.kind === "move" && busyAction.modPath === item.path;
               const isDraggingThis = draggedMod?.path === item.path;
+              const isMenuOpen = openMenuPath === item.path;
 
               return (
                 <li
@@ -780,7 +961,9 @@ function App() {
                   <span className="badge mod-badge">
                     {item.file_type.type.toUpperCase()}
                   </span>
-                  <span className="item-name">{item.name}</span>
+                  <span className="item-name">
+                    {isMovingThis ? `Moving ${item.name}...` : item.name}
+                  </span>
                   {isInstalled && (
                     <span className="badge installed-badge">INSTALLED</span>
                   )}
@@ -792,19 +975,6 @@ function App() {
                       title="Add this mod to a Collection"
                     >
                       + Pack
-                    </button>
-                    <button
-                      className="btn"
-                      disabled={busyAction !== null}
-                      onClick={() => setModToMove(modObj)}
-                    >
-                      {isMovingThis ? (
-                        <span className="btn-busy">
-                          <span className="spinner" /> Moving...
-                        </span>
-                      ) : (
-                        "Move"
-                      )}
                     </button>
                     <button
                       className={`btn ${isInstalled ? "" : "btn-accent"}`}
@@ -836,6 +1006,77 @@ function App() {
                         )}
                       </button>
                     )}
+
+                    <div
+                      className="menu-anchor"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          setOpenMenuPath(isMenuOpen ? null : item.path)
+                        }
+                        title="More mod actions"
+                      >
+                        ⋯
+                      </button>
+                      {isMenuOpen && (
+                        <div className="dropdown-menu">
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              setModToMove(modObj);
+                            }}
+                          >
+                            Move to Folder...
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            disabled={isInstalled}
+                            title={
+                              isInstalled
+                                ? "Uninstall this mod before renaming it"
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (isInstalled) return;
+                              setOpenMenuPath(null);
+                              setPromptState({
+                                kind: "rename_mod",
+                                mod: modObj,
+                              });
+                            }}
+                          >
+                            Rename Mod{isInstalled ? " (Active)" : ""}
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-item dropdown-item-danger"
+                            disabled={isInstalled}
+                            title={
+                              isInstalled
+                                ? "Uninstall this mod before deleting it"
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (isInstalled) return;
+                              setOpenMenuPath(null);
+                              setConfirmState({
+                                kind: "delete_mod",
+                                mod: modObj,
+                              });
+                            }}
+                          >
+                            Delete Archive{isInstalled ? " (Active)" : ""}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </li>
               );
@@ -852,6 +1093,65 @@ function App() {
           onRemoveModFromCollection={handleRemoveModFromCollection}
           onInstallCollection={handleInstallCollection}
           onError={(msg) => setError(msg)}
+        />
+      )}
+
+      {promptState?.kind === "create_folder" && currentFolder && (
+        <TextPromptModal
+          eyebrow="LIBRARY // NEW FOLDER"
+          title={`Create Folder in "${currentFolder.name}"`}
+          label="Folder Name"
+          placeholder="e.g. Clothing, Vehicles, Core Frameworks..."
+          submitLabel="Create Folder"
+          onSubmit={handleCreateFolder}
+          onClose={() => setPromptState(null)}
+        />
+      )}
+
+      {promptState?.kind === "rename_folder" && (
+        <TextPromptModal
+          eyebrow="LIBRARY // RENAME FOLDER"
+          title={`Rename "${promptState.folder.name}"`}
+          label="New Folder Name"
+          initialValue={promptState.folder.name}
+          submitLabel="Rename"
+          onSubmit={(newName) => handleRenameFolder(promptState.folder, newName)}
+          onClose={() => setPromptState(null)}
+        />
+      )}
+
+      {promptState?.kind === "rename_mod" && (
+        <TextPromptModal
+          eyebrow="LIBRARY // RENAME MOD"
+          title={`Rename "${promptState.mod.name}"`}
+          label={`New Archive Name (.${promptState.mod.file_type.type})`}
+          initialValue={promptState.mod.name}
+          hint="The file extension is preserved automatically."
+          submitLabel="Rename"
+          onSubmit={(newName) => handleRenameMod(promptState.mod, newName)}
+          onClose={() => setPromptState(null)}
+        />
+      )}
+
+      {confirmState?.kind === "delete_folder" && (
+        <ConfirmModal
+          eyebrow="DANGER // DELETE FOLDER"
+          title={`Delete "${confirmState.folder.name}"?`}
+          message={`This will permanently delete "${confirmState.folder.name}" and all mod archives inside it from disk.`}
+          confirmLabel="Delete Folder"
+          onConfirm={() => handleDeleteFolder(confirmState.folder)}
+          onClose={() => setConfirmState(null)}
+        />
+      )}
+
+      {confirmState?.kind === "delete_mod" && (
+        <ConfirmModal
+          eyebrow="DANGER // DELETE ARCHIVE"
+          title={`Delete "${confirmState.mod.name}"?`}
+          message={`This will permanently delete the archive for "${confirmState.mod.name}" from your library folder.`}
+          confirmLabel="Delete Archive"
+          onConfirm={() => handleDeleteMod(confirmState.mod)}
+          onClose={() => setConfirmState(null)}
         />
       )}
 

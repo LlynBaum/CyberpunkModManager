@@ -1,10 +1,11 @@
-use std::fs::{read_dir};
+use std::fmt::format;
+use std::fs::{create_dir_all, read_dir, rename};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
 use crate::app_config::AppConfig;
 use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
-use crate::deploy::{deploy_mod};
+use crate::deploy::{check_is_deployed, deploy_mod};
 use crate::extractors::ModFileType;
 
 #[derive(Serialize, Deserialize)]
@@ -37,7 +38,11 @@ pub fn get_root_folder(app_config: AppConfig) -> Folder {
 
 #[tauri::command]
 pub async fn get_items(folder: Folder) -> Result<Vec<LibraryItem>, String> {
-    let dir = read_dir(folder.path).map_err(|e| e.to_string())?;
+    load_items_from_folder(&folder)
+}
+
+fn load_items_from_folder(folder: &Folder) -> Result<Vec<LibraryItem>, String> {
+    let dir = read_dir(&folder.path).map_err(|e| e.to_string())?;
 
     let mut items: Vec<LibraryItem> = vec![];
 
@@ -100,11 +105,7 @@ pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), 
         return Ok(());
     }
 
-    if std::fs::rename(&archive, &dest).is_err() {
-        std::fs::copy(&archive, &dest).map_err(|e| e.to_string())?;
-        std::fs::remove_file(&archive).map_err(|e| e.to_string())?;
-    }
-
+    rename_save(&archive, &dest)?;
     Ok(())
 }
 
@@ -116,16 +117,91 @@ pub async fn move_mod(mod_file: Mod, target_folder: Folder) -> Result<(), String
         return Ok(());
     }
 
-    if std::fs::rename(&mod_file.path, &dest).is_err() {
+    if dest.exists() {
+        return Err("A file or folder with that name already exists.".to_string());
+    }
+
+    if rename(&mod_file.path, &dest).is_err() {
         std::fs::copy(&mod_file.path, &dest).map_err(|e| e.to_string())?;
         std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
     }
 
+    // TODO: update collection
+
     Ok(())
 }
 
-// TODO: rename_mod_archive, delete_mod_archive, create_folder, move_folder, delete_folder, rename_folder
-// TODO: working with mod files, you need also to update the mods in collections. Maybe not such a good idea. Maybe better if Collection only stores Mod names.
+#[tauri::command]
+pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: String) -> Result<(), String> {
+    check_is_deployed(&app_config, &mod_file)?;
+    let extension = match mod_file.file_type {
+        ModFileType::Zip => "zip".to_string(),
+        ModFileType::Rar => "rar".to_string(),
+        ModFileType::Unknown(ext) => ext
+    };
+
+    let mut new_path = mod_file.path.clone();
+    new_path.set_file_name(format!("{}.{}", new_name, extension));
+    rename_save(&mod_file.path, &new_path)?;
+
+    // TODO: update collection
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_mod_archive(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    check_is_deployed(&app_config, &mod_file)?;
+    std::fs::remove_file(mod_file.path).map_err(|e| e.to_string())?;
+
+    // TODO: update collection
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn create_folder(folder: Folder, new_folder: String) -> Result<(), String> {
+    let path = folder.path.join(new_folder);
+    create_dir_all(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_folder(app_config: AppConfig, folder: Folder) -> Result<(), String> {
+    check_folder_not_deployed(&app_config, &folder)?;
+    std::fs::remove_dir_all(folder.path).map_err(|e| e.to_string())?;
+
+    // TODO: update collection
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn rename_folder(app_config: AppConfig, folder: Folder, new_name: String) -> Result<(), String> {
+    check_folder_not_deployed(&app_config, &folder)?;
+    let mut new_path = folder.path.clone();
+    new_path.set_file_name(new_name);
+    rename(&folder.path, &new_path).map_err(|e| e.to_string())?;
+    // TODO: update collection
+    Ok(())
+}
+
+fn check_folder_not_deployed(app_config: &AppConfig, folder: &Folder) -> Result<(), String> {
+    let items = load_items_from_folder(&folder)?;
+    for item in items {
+        match item {
+            LibraryItem::Folder(folder) => {
+                check_folder_not_deployed(&app_config, &folder)?;
+                continue;
+            },
+            LibraryItem::Mod(m) => {
+                check_is_deployed(&app_config, &m)?
+            }
+        };
+    }
+
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
@@ -155,4 +231,17 @@ fn get_file_type(extension: &str) -> ModFileType {
         "rar" =>  ModFileType::Rar,
         _ => ModFileType::Unknown(extension.to_string())
     }
+}
+
+fn rename_save(src: &PathBuf, dest: &PathBuf) -> Result<(), String> {
+    if dest.exists() {
+        return Err("A file or folder with that name already exists.".to_string());
+    }
+
+    if rename(&src, &dest).is_err() {
+        std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&src).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
 }

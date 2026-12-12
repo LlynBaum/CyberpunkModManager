@@ -36,6 +36,16 @@ pub fn clear_all_mods(app_config: &AppConfig) -> Result<(), String> {
     Ok(())
 }
 
+pub fn check_is_deployed(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
+    let stating_path = get_staging_dir(&app_config.base_path);
+    let deployed_map = load_deploy_file(&stating_path)?;
+    if deployed_map.contains_key(&mod_file.name) {
+        return Err("Mod is still installed.".to_string());
+    }
+    
+    Ok(())
+}
+
 fn delete_all_files(app_config: &AppConfig, files: &Vec<PathBuf>) -> Result<(), String> {
     for file in files {
         let dest_path = &resolve_game_path(&app_config, &file);

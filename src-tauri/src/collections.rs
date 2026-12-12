@@ -115,7 +115,7 @@ fn ensure_collection_folder_exists(base_path: &PathBuf) -> Result<PathBuf, Strin
 
 
 fn get_collection_dir(base_path: &PathBuf) -> PathBuf {
-    base_path.join(".ka")
+    base_path.join(".collections")
 }
 
 fn get_collection_file_path(collection_dir: &PathBuf, collection: &String) -> PathBuf {
