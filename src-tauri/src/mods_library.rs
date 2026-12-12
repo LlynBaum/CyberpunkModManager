@@ -48,7 +48,7 @@ pub fn get_root_folder(app_config: AppConfig) -> Folder {
 }
 
 #[tauri::command]
-pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
+pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
     let dir = read_dir(folder.path).unwrap();
     let mut items: Vec<LibraryItem> = vec![];
 
@@ -99,20 +99,20 @@ pub fn get_items(folder: Folder) -> Vec<LibraryItem> {
 }
 
 #[tauri::command]
-pub fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;
     deploy_mod(&app_config, &mod_file, &files)
 }
 
 #[tauri::command]
-pub fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+pub async fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     deploy::uninstall_mod(&app_config, &mod_file)?;
     remove_staged_mod(&app_config.base_path, &mod_file.name)?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
+pub async fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
     deploy::clear_all_mods(&app_config)?;
     clear_staged_mod(&app_config.base_path)?;
     Ok(())
