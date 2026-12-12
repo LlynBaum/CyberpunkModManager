@@ -91,6 +91,28 @@ pub async fn get_items(folder: Folder) -> Vec<LibraryItem> {
     items
 }
 
+
+#[tauri::command]
+pub async  fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), String> {
+    if !archive.is_file() {
+        return Err("Tried to import something else then a fil.".to_string())
+    }
+
+    let file_name = archive.file_name().unwrap();
+    let dest = folder.path.join(&file_name);
+
+    if archive == dest {
+        return Ok(());
+    }
+
+    if std::fs::rename(&archive, &dest).is_err() {
+        std::fs::copy(&archive, &dest).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&archive).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;

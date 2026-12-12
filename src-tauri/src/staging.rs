@@ -15,7 +15,7 @@ pub fn get_mod_paths(base_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>
 pub fn remove_staged_mod(base_path: &PathBuf, mod_name: &String) -> Result<(), String> {
     let staging_path = get_staging_dir(base_path);
 
-    std::fs::remove_dir_all(staging_path.join(mod_name)).map_err(|e| e.to_string())?;
+    remove_dir_all(staging_path.join(mod_name)).map_err(|e| e.to_string())?;
     remove_from_stage_list(&staging_path, mod_name)?;
 
     Ok(())
