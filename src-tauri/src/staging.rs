@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::fs::{create_dir_all, remove_dir_all};
+use std::fs::{create_dir_all, remove_dir_all, remove_file};
 use std::path::PathBuf;
+use crate::extractors::get_archive_provider;
 use crate::mods_library::Mod;
 
 pub fn get_mod_paths(base_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
@@ -39,47 +40,35 @@ fn stage_mod(stating_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>, Str
     let mod_staging_path = stating_path.join(&mod_file.name);
     create_dir_all(&mod_staging_path).map_err(|e| e.to_string())?;
 
-    let zip_file = std::fs::File::open(&mod_file.path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| e.to_string())?;
+    let provider = get_archive_provider(mod_file)?;
+    let files = provider.extract(&mod_file.path, &mod_staging_path)?;
 
-    let mut files: Vec<PathBuf> = vec![];
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        if entry.is_dir() {
-            continue;
+    let mut result: Vec<PathBuf> = vec![];
+
+    for file in files {
+        // At root of zip file
+        if file.components().count() == 1 {
+            // Mod authors sometimes include at the root of the zip file some README or similar things. We don't need them, so we ignore them
+            let ignored_exts = ["txt", "md", "png", "jpg", "jpeg", "pdf", "url"];
+
+            let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+            if ext.is_some() && ignored_exts.contains(&ext.unwrap().as_str()) {
+                let path = mod_staging_path.join(&file);
+                remove_file(&path).map_err(|e| e.to_string())?;
+                continue;
+            }
         }
 
-        if let Some(path) = entry.enclosed_name() {
-            let out_path = mod_staging_path.join(&path);
-
-            // At root of zip file
-            if path.components().count() == 1 {
-                // Mod authors sometimes include at the root of the zip file some README or similar things. We don't need them, so we ignore them
-                let ignored_exts = ["txt", "md", "png", "jpg", "jpeg", "pdf", "url"];
-
-                let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
-                if ext.is_some() && ignored_exts.contains(&ext.unwrap().as_str()) {
-                    continue;
-                }
-            }
-
-            if let Some(parent_dir) = out_path.parent() {
-                create_dir_all(parent_dir).map_err(|e| e.to_string())?;
-            }
-
-            let mut out_file = std::fs::File::create(&out_path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
-            files.push(path);
-        }
+        result.push(file);
     }
 
-    if let Err(err) = validate_mod(&files) {
+    if let Err(err) = validate_mod(&result) {
         remove_dir_all(&mod_staging_path).map_err(|e| e.to_string())?;
         return Err(err);
     }
 
-    add_to_stage_list(stating_path, &mod_file.name, &files)?;
-    Ok(files)
+    add_to_stage_list(stating_path, &mod_file.name, &result)?;
+    Ok(result)
 }
 
 fn validate_mod(files: &Vec<PathBuf>) -> Result<(), String> {

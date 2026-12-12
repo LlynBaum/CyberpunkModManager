@@ -4,20 +4,13 @@ use serde::{Deserialize, Serialize};
 use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{deploy_mod};
+use crate::extractors::ModFileType;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum LibraryItem {
     Folder(Folder),
     Mod(Mod),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum ModFileType {
-    Zip,
-    Rar,
-    Unknown(String),
 }
 
 #[derive(Serialize, Deserialize)]
