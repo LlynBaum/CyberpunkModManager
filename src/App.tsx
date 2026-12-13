@@ -267,6 +267,50 @@ function App() {
     }
   }
 
+  async function handleRenameCollection(
+    oldName: string,
+    newName: string
+  ): Promise<boolean> {
+    if (!appConfig) return false;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+      await invokeCommand("rename_collection", {
+        appConfig,
+        collectionName: oldName,
+        newName,
+      });
+      await refreshCollections();
+      setStatus(`Renamed collection "${oldName}" to "${newName}"`);
+      return true;
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteCollection(collectionName: string) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+      await invokeCommand("delete_collection", {
+        appConfig,
+        collectionName,
+      });
+      await refreshCollections();
+      setStatus(`Deleted collection "${collectionName}"`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleAddModToCollection(collectionName: string, mod: Mod) {
     if (!appConfig) return;
     try {
@@ -1090,6 +1134,8 @@ function App() {
           deployedMods={deployedMods}
           isBusy={isBusy}
           onCreateCollection={handleCreateCollection}
+          onRenameCollection={handleRenameCollection}
+          onDeleteCollection={handleDeleteCollection}
           onRemoveModFromCollection={handleRemoveModFromCollection}
           onInstallCollection={handleInstallCollection}
           onError={(msg) => setError(msg)}

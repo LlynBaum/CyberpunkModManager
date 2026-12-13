@@ -23,7 +23,31 @@ pub async fn create_collection(app_config: AppConfig, collection_name: String) -
     write_collection(&collection_file, &collections)
 }
 
-// TODO: delete_collection & rename_collection
+#[tauri::command]
+pub async fn rename_collection(app_config: AppConfig, collection_name: String, new_name: String) -> Result<(), String> {
+    let collection_file = get_collection_file(&app_config.base_path);
+    let mut collections = load_collections(&collection_file)?;
+
+    if collections.contains_key(&new_name) {
+        return Err("Name already taken".into());
+    }
+
+    if let Some(collection) = collections.remove(&collection_name) {
+        collections.insert(new_name, collection);
+    } else {
+        return Err("Collection does not exist".to_string());
+    }
+
+    write_collection(&collection_file, &collections)
+}
+
+#[tauri::command]
+pub async fn delete_collection(app_config: AppConfig, collection_name: String) -> Result<(), String> {
+    let collection_file = get_collection_file(&app_config.base_path);
+    let mut collections = load_collections(&collection_file)?;
+    collections.remove(&collection_name);
+    write_collection(&collection_file, &collections)
+}
 
 #[tauri::command]
 pub async fn list_collections(app_config: AppConfig) -> Result<Vec<String>, String> {

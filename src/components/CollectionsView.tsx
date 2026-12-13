@@ -1,6 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { invokeCommand } from "../tauri";
 import { AppConfig, Collection, Mod } from "../types";
+import { ConfirmModal } from "./ConfirmModal";
+import { TextPromptModal } from "./TextPromptModal";
 
 interface CollectionsViewProps {
   appConfig: AppConfig;
@@ -8,6 +10,8 @@ interface CollectionsViewProps {
   deployedMods: Set<string>;
   isBusy: boolean;
   onCreateCollection: (name: string) => Promise<void>;
+  onRenameCollection: (oldName: string, newName: string) => Promise<boolean>;
+  onDeleteCollection: (name: string) => Promise<void>;
   onRemoveModFromCollection: (collectionName: string, mod: Mod) => Promise<void>;
   onInstallCollection: (collection: Collection, clearFirst: boolean) => Promise<void>;
   onError: (msg: string) => void;
@@ -19,6 +23,8 @@ export function CollectionsView({
   deployedMods,
   isBusy,
   onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
   onRemoveModFromCollection,
   onInstallCollection,
   onError,
@@ -31,6 +37,8 @@ export function CollectionsView({
   );
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [newPackName, setNewPackName] = useState("");
+  const [showRenameModal, setShowRenameModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
 
   useEffect(() => {
     if (selectedName && collections.includes(selectedName)) return;
@@ -74,6 +82,19 @@ export function CollectionsView({
     if (!selectedName) return;
     await onRemoveModFromCollection(selectedName, mod);
     await loadSelectedCollection(selectedName);
+  }
+
+  async function handleRename(newName: string) {
+    if (!selectedName) return;
+    const ok = await onRenameCollection(selectedName, newName);
+    if (ok) {
+      setSelectedName(newName);
+    }
+  }
+
+  async function handleDelete() {
+    if (!selectedName) return;
+    await onDeleteCollection(selectedName);
   }
 
   const installedCount = activeCollection
@@ -156,6 +177,20 @@ export function CollectionsView({
               <div className="row-actions">
                 <button
                   className="btn"
+                  disabled={isBusy}
+                  onClick={() => setShowRenameModal(true)}
+                >
+                  Rename
+                </button>
+                <button
+                  className="btn btn-danger"
+                  disabled={isBusy}
+                  onClick={() => setShowDeleteModal(true)}
+                >
+                  Delete Pack
+                </button>
+                <button
+                  className="btn"
                   disabled={isBusy || activeCollection.mods.length === 0}
                   onClick={() => onInstallCollection(activeCollection, false)}
                   title="Install all mods in this collection on top of currently active mods"
@@ -215,6 +250,29 @@ export function CollectionsView({
           </>
         )}
       </section>
+
+      {showRenameModal && selectedName && (
+        <TextPromptModal
+          eyebrow="COLLECTIONS // RENAME PACK"
+          title={`Rename "${selectedName}"`}
+          label="New Collection Name"
+          initialValue={selectedName}
+          submitLabel="Rename Pack"
+          onSubmit={handleRename}
+          onClose={() => setShowRenameModal(false)}
+        />
+      )}
+
+      {showDeleteModal && selectedName && (
+        <ConfirmModal
+          eyebrow="DANGER // DELETE COLLECTION"
+          title={`Delete "${selectedName}"?`}
+          message={`This deletes the "${selectedName}" collection list. Your mod archives and currently installed mods will NOT be deleted.`}
+          confirmLabel="Delete Collection"
+          onConfirm={handleDelete}
+          onClose={() => setShowDeleteModal(false)}
+        />
+      )}
     </div>
   );
 }

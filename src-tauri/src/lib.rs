@@ -24,6 +24,8 @@ pub fn run() {
             mods_library::delete_folder,
             deploy::get_deployed_mods,
             collections::create_collection,
+            collections::rename_collection,
+            collections::delete_collection,
             collections::list_collections,
             collections::get_collection,
             collections::add_to_collection,
