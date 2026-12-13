@@ -2,7 +2,7 @@ use std::fs::{create_dir_all, read_dir, rename};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
 use crate::app_config::AppConfig;
-use crate::collections::update_mod_name_in_collections;
+use crate::collections::{remove_from_all_collections, update_mod_name_in_collections};
 use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{check_is_deployed, deploy_mod};
@@ -22,7 +22,7 @@ pub struct Mod {
     pub file_type: ModFileType
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Folder {
     pub name: String,
     pub path: PathBuf,
@@ -161,10 +161,8 @@ pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: 
 #[tauri::command]
 pub async fn delete_mod_archive(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
     check_is_deployed(&app_config, &mod_file)?;
+    remove_from_all_collections(&app_config, &mod_file)?;
     std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
-
-    // TODO: update collection
-
     Ok(())
 }
 
@@ -178,37 +176,56 @@ pub async fn create_folder(folder: Folder, new_folder: String) -> Result<(), Str
 #[tauri::command]
 pub async fn delete_folder(app_config: AppConfig, folder: Folder) -> Result<(), String> {
     check_folder_not_deployed(&app_config, &folder)?;
+    delete_all_mods_from_collections(&app_config, &folder)?;
     std::fs::remove_dir_all(&folder.path).map_err(|e| e.to_string())?;
-
-    // TODO: update collection
-
     Ok(())
 }
 
 #[tauri::command]
 pub async fn rename_folder(app_config: AppConfig, folder: Folder, new_name: String) -> Result<(), String> {
     check_folder_not_deployed(&app_config, &folder)?;
+    let old_folder = folder.clone();
     let mut new_path = folder.path.clone();
     new_path.set_file_name(new_name);
     rename(&folder.path, &new_path).map_err(|e| e.to_string())?;
-    // TODO: update collection
+    update_collections_for_all_mods_in_folder(&app_config, &Folder {
+        name: folder.name.clone(),
+        path: new_path
+    }, &old_folder)?;
     Ok(())
 }
 
 fn check_folder_not_deployed(app_config: &AppConfig, folder: &Folder) -> Result<(), String> {
-    let items = load_items_from_folder(&folder)?;
+    for_each_mod_in_folder(&folder, &mut |m| check_is_deployed(&app_config, &m))
+}
+
+fn update_collections_for_all_mods_in_folder(app_config: &AppConfig, folder: &Folder, old_folder: &Folder) -> Result<(), String> {
+    for_each_mod_in_folder(&folder, &mut |m| {
+        let relative = m.path.strip_prefix(&folder.path).map_err(|e| e.to_string())?;
+        let old_mod_path = old_folder.path.join(relative);
+        update_mod_name_in_collections(&app_config, &Mod {
+            name: m.name.clone(),
+            path: old_mod_path,
+            file_type: m.file_type.clone()
+        }, &m)
+    })
+}
+
+fn delete_all_mods_from_collections(app_config: &AppConfig, folder: &Folder) -> Result<(), String> {
+    for_each_mod_in_folder(&folder, &mut |m| remove_from_all_collections(&app_config, &m))
+}
+
+fn for_each_mod_in_folder<F>(folder: &Folder, action: &mut F) -> Result<(), String>
+where
+    F: FnMut(&Mod) -> Result<(), String>,
+{
+    let items = load_items_from_folder(folder)?;
     for item in items {
         match item {
-            LibraryItem::Folder(folder) => {
-                check_folder_not_deployed(&app_config, &folder)?;
-                continue;
-            },
-            LibraryItem::Mod(m) => {
-                check_is_deployed(&app_config, &m)?
-            }
-        };
+            LibraryItem::Folder(sub) => for_each_mod_in_folder(&sub, action)?,
+            LibraryItem::Mod(m) => action(&m)?,
+        }
     }
-
     Ok(())
 }
 

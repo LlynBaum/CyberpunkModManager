@@ -23,6 +23,8 @@ pub async fn create_collection(app_config: AppConfig, collection_name: String) -
     write_collection(&collection_file, &collections)
 }
 
+// TODO: delete_collection & rename_collection
+
 #[tauri::command]
 pub async fn list_collections(app_config: AppConfig) -> Result<Vec<String>, String> {
     get_all_collection_names(&app_config)
@@ -88,6 +90,18 @@ pub fn update_mod_name_in_collections(app_config: &AppConfig, old_mod: &Mod, new
         }
     }
     
+    write_collection(&collection_file, &collections)?;
+    Ok(())
+}
+
+pub fn remove_from_all_collections(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
+    let collection_file = get_collection_file(&app_config.base_path);
+    let mut collections = load_collections(&collection_file)?;
+
+    for collection in collections.values_mut() {
+        collection.retain(|m| m.name != mod_file.name);
+    }
+
     write_collection(&collection_file, &collections)?;
     Ok(())
 }
