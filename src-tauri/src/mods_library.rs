@@ -249,8 +249,6 @@ pub async fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
     Ok(())
 }
 
-// TODO: compact mod, choose a folder and put all zips from this folder into one big zip.
-
 fn get_file_type(extension: &str) -> ModFileType {
     match extension {
         "zip" =>  ModFileType::Zip,
