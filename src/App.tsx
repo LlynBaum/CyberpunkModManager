@@ -11,7 +11,14 @@ import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { TextPromptModal } from "./components/TextPromptModal";
 import { invokeCommand } from "./tauri";
-import { AppConfig, Collection, Folder, LibraryItem, Mod } from "./types";
+import {
+  AppConfig,
+  Collection,
+  Folder,
+  formatModFileType,
+  LibraryItem,
+  Mod,
+} from "./types";
 import "./App.css";
 
 function formatErr(err: unknown): string {
@@ -494,11 +501,15 @@ function App() {
 
     const validPaths = paths.filter((p) => {
       const lower = p.toLowerCase();
-      return lower.endsWith(".zip") || lower.endsWith(".rar");
+      return (
+        lower.endsWith(".zip") ||
+        lower.endsWith(".rar") ||
+        lower.endsWith(".7z")
+      );
     });
 
     if (validPaths.length === 0) {
-      setError("Only .zip and .rar archives can be imported.");
+      setError("Only .zip, .rar, and .7z archives can be imported.");
       return;
     }
 
@@ -934,7 +945,7 @@ function App() {
             {!isLoadingFolder && items.length === 0 && !error && (
               <li className="empty-state">
                 No folders or mods found here. Create a folder or drag & drop a
-                .zip / .rar archive to import!
+                .zip / .rar / .7z archive to import!
               </li>
             )}
 
@@ -1099,7 +1110,7 @@ function App() {
                     ⋮⋮
                   </span>
                   <span className="badge mod-badge">
-                    {item.file_type.type.toUpperCase()}
+                    {formatModFileType(item.file_type)}
                   </span>
                   <span className="item-name">
                     {isMovingThis ? `Moving ${item.name}...` : item.name}
@@ -1268,7 +1279,11 @@ function App() {
         <TextPromptModal
           eyebrow="LIBRARY // RENAME MOD"
           title={`Rename "${promptState.mod.name}"`}
-          label={`New Archive Name (.${promptState.mod.file_type.type})`}
+          label={`New Archive Name (.${
+            promptState.mod.file_type.type === "sevenz"
+              ? "7z"
+              : promptState.mod.file_type.type
+          })`}
           initialValue={promptState.mod.name}
           hint="The file extension is preserved automatically."
           submitLabel="Rename"

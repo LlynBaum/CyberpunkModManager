@@ -13,7 +13,13 @@ export interface Folder {
 export type ModFileType =
   | { type: "zip" }
   | { type: "rar" }
+  | { type: "7z" }
+  | { type: "sevenz" }
   | { type: "unknown"; value?: string };
+
+export function formatModFileType(ft: ModFileType): string {
+  return ft.type === "sevenz" ? "7Z" : ft.type.toUpperCase();
+}
 
 export interface Mod {
   name: string;

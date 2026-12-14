@@ -42,7 +42,9 @@ export function ImportModal({
         </div>
 
         <div className="dropzone-box">
-          <span className="dropzone-title">Drag & Drop .ZIP or .RAR files</span>
+          <span className="dropzone-title">
+            Drag & Drop .ZIP, .RAR, or .7Z files
+          </span>
           <span className="dropzone-subtitle">
             Drop archives anywhere on the app window to move them into{" "}
             <code>{targetFolder.path}</code>

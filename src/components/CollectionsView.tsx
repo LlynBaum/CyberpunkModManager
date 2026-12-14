@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { invokeCommand } from "../tauri";
-import { AppConfig, Collection, Mod } from "../types";
+import { AppConfig, Collection, formatModFileType, Mod } from "../types";
 import { ConfirmModal } from "./ConfirmModal";
 import { TextPromptModal } from "./TextPromptModal";
 
@@ -227,7 +227,7 @@ export function CollectionsView({
                     }`}
                   >
                     <span className="badge mod-badge">
-                      {mod.file_type.type.toUpperCase()}
+                      {formatModFileType(mod.file_type)}
                     </span>
                     <div className="mod-info-col">
                       <span className="item-name" title={mod.name}>

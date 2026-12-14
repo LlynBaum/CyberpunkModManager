@@ -2,14 +2,14 @@
 
 A fast, lightweight mod manager for **Cyberpunk 2077** on **Windows and Linux**.
 
-No bloated accounts, complex load-order graphs, or heavy background services—just organize your downloaded `.zip` and `.rar` mods into folders, build **Collections (Mod Packs)**, and install, switch packs, or go back to a clean unmodded game in one click.
+No bloated accounts, complex load-order graphs, or heavy background services—just organize your downloaded `.zip`, `.rar`, and `.7z` mods into folders, build **Collections (Mod Packs)**, and install, switch packs, or go back to a clean unmodded game in one click.
 
 ---
 
 ## Features
 
 - **Organize Mods Your Way** — Arrange your mods in folders however you like (e.g. *Core*, *Clothing*, *Vehicles*, *Visuals*). Your folders in the app match your real folders on disk.
-- **Drag & Drop Import** — Drag `.zip` or `.rar` mod archives straight into the window to add them to your library.
+- **Drag & Drop Import** — Drag `.zip`, `.rar`, or `.7z` mod archives straight into the window to add them to your library.
 - **One-Click Install & Clear** — Install individual mods, uninstall them, or click **Clear All Mods** anytime to return to a clean vanilla game folder without touching your base game files.
 - **Collections (Mod Packs)** — Create different mod lists (for example different playthroughs or characters) and install or cleanly switch between entire packs in one click.
 - **Broken-Archive Protection** — Automatically checks that a mod archive matches Cyberpunk 2077's folder structure before installing, preventing badly packaged downloads from cluttering your game folder.
@@ -23,7 +23,7 @@ No bloated accounts, complex load-order graphs, or heavy background services—j
    - **Cyberpunk 2077 Game Directory** — your main `Cyberpunk 2077` game folder.
    - **Mods Library Directory** — the folder where you want to store your mod archives *(keeping this on the same drive as the game makes installing mods instant and uses no extra disk space)*.
 3. **Add & Install Mods:**
-   - Create folders to categorize your mods and drag & drop `.zip` or `.rar` files into the window.
+   - Create folders to categorize your mods and drag & drop `.zip`, `.rar`, or `.7z` files into the window.
    - Click **Install** on individual mods, or click **+ Pack** to group mods into a **Collection** and switch whole loadouts at once.
 
 ---

@@ -7,6 +7,7 @@ use crate::deploy;
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{check_is_deployed, deploy_mod};
 use crate::extractors::ModFileType;
+use crate::extractors::ModFileType::Unknown;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -74,7 +75,8 @@ fn load_items_from_folder(folder: &Folder) -> Result<Vec<LibraryItem>, String> {
                 continue;
             };
 
-            if extension != "zip" && extension != "rar" {
+            let file_type = get_file_type(&extension.to_str().unwrap());
+            if let Unknown(_) = file_type {
                 continue;
             }
 
@@ -83,7 +85,7 @@ fn load_items_from_folder(folder: &Folder) -> Result<Vec<LibraryItem>, String> {
             let m = Mod {
                 name: name.to_string(),
                 path: path.clone(),
-                file_type: get_file_type(&extension.to_str().unwrap())
+                file_type
             };
             items.push(LibraryItem::Mod(m));
         }
@@ -141,6 +143,7 @@ pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: 
     let extension = match &mod_file.file_type {
         ModFileType::Zip => "zip".to_string(),
         ModFileType::Rar => "rar".to_string(),
+        ModFileType::SevenZ => "7z".to_string(),
         ModFileType::Unknown(ext) => ext.clone()
     };
 
@@ -250,9 +253,10 @@ pub async fn clear_all_mods(app_config: AppConfig) -> Result<(), String> {
 }
 
 fn get_file_type(extension: &str) -> ModFileType {
-    match extension {
+    match extension.to_ascii_lowercase().as_str() {
         "zip" =>  ModFileType::Zip,
         "rar" =>  ModFileType::Rar,
+        "7c" =>  ModFileType::SevenZ,
         _ => ModFileType::Unknown(extension.to_string())
     }
 }
