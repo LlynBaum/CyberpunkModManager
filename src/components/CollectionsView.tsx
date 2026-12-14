@@ -230,8 +230,12 @@ export function CollectionsView({
                       {mod.file_type.type.toUpperCase()}
                     </span>
                     <div className="mod-info-col">
-                      <span className="item-name">{mod.name}</span>
-                      <span className="mod-subpath">{mod.path}</span>
+                      <span className="item-name" title={mod.name}>
+                        {mod.name}
+                      </span>
+                      <span className="mod-subpath" title={mod.path}>
+                        {mod.path}
+                      </span>
                     </div>
                     {isInstalled && (
                       <span className="badge installed-badge">INSTALLED</span>

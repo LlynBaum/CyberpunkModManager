@@ -24,6 +24,7 @@ body {
 }
 
 .app {
+  width: 100%;
   max-width: 1040px;
   margin: 0 auto;
   padding: 24px;
@@ -245,6 +246,7 @@ body {
 }
 
 .item-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -314,15 +316,21 @@ body {
 
 .item-name {
   flex: 1;
+  min-width: 0;
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .item-action {
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--accent-cyan);
 }
 
 .badge {
+  flex-shrink: 0;
   font-family: monospace;
   font-size: 11px;
   font-weight: 700;
@@ -350,13 +358,21 @@ body {
 }
 
 .collections-layout {
+  width: 100%;
   display: grid;
-  grid-template-columns: 270px 1fr;
+  grid-template-columns: 250px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 
+@media (max-width: 700px) {
+  .collections-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .collections-sidebar {
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -424,12 +440,14 @@ body {
 }
 
 .collection-detail {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
 .collection-detail-header {
+  min-width: 0;
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
@@ -521,9 +539,11 @@ body {
 }
 
 .row-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .btn-icon {
