@@ -3,6 +3,7 @@ interface ConfirmModalProps {
   title: string;
   message: string;
   confirmLabel: string;
+  variant?: "danger" | "accent";
   onConfirm: () => Promise<void>;
   onClose: () => void;
 }
@@ -12,6 +13,7 @@ export function ConfirmModal({
   title,
   message,
   confirmLabel,
+  variant = "danger",
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
@@ -41,7 +43,7 @@ export function ConfirmModal({
           </button>
           <button
             type="button"
-            className="btn btn-danger"
+            className={`btn ${variant === "accent" ? "btn-accent" : "btn-danger"}`}
             onClick={async () => {
               onClose();
               await onConfirm();

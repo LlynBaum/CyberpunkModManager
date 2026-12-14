@@ -1,28 +1,35 @@
 import { FormEvent, useState } from "react";
-import { Mod } from "../types";
+import { Folder, Mod } from "../types";
+
+export type CollectionTarget =
+  | { kind: "mod"; mod: Mod }
+  | { kind: "folder"; folder: Folder };
 
 interface AddToCollectionModalProps {
-  mod: Mod;
+  target: CollectionTarget;
   collections: string[];
-  onAddToExisting: (collectionName: string, mod: Mod) => Promise<void>;
-  onCreateAndAdd: (collectionName: string, mod: Mod) => Promise<void>;
+  onSelectExisting: (collectionName: string, target: CollectionTarget) => void;
+  onCreateAndSelect: (collectionName: string, target: CollectionTarget) => void;
   onClose: () => void;
 }
 
 export function AddToCollectionModal({
-  mod,
+  target,
   collections,
-  onAddToExisting,
-  onCreateAndAdd,
+  onSelectExisting,
+  onCreateAndSelect,
   onClose,
 }: AddToCollectionModalProps) {
   const [newName, setNewName] = useState("");
+  const targetName =
+    target.kind === "mod" ? target.mod.name : target.folder.name;
+  const isFolder = target.kind === "folder";
 
-  async function handleCreateSubmit(e: FormEvent) {
+  function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmed = newName.trim();
     if (!trimmed) return;
-    await onCreateAndAdd(trimmed, mod);
+    onCreateAndSelect(trimmed, target);
   }
 
   return (
@@ -36,13 +43,27 @@ export function AddToCollectionModal({
       >
         <div className="modal-header">
           <div>
-            <span className="eyebrow">COLLECTIONS // ADD MOD</span>
-            <h2 id="add-collection-title">Add "{mod.name}"</h2>
+            <span className="eyebrow">
+              {isFolder
+                ? "COLLECTIONS // ADD ENTIRE FOLDER"
+                : "COLLECTIONS // ADD MOD"}
+            </span>
+            <h2 id="add-collection-title">
+              Add {isFolder ? `Folder "${targetName}"` : `"${targetName}"`}
+            </h2>
           </div>
           <button type="button" className="btn" onClick={onClose}>
             ✕
           </button>
         </div>
+
+        {isFolder && (
+          <div className="modal-note">
+            Note: Choosing a collection will prompt for confirmation before
+            recursively adding every mod inside "{targetName}" (and its
+            subfolders).
+          </div>
+        )}
 
         {collections.length > 0 ? (
           <div className="field">
@@ -52,7 +73,7 @@ export function AddToCollectionModal({
                 <li
                   key={name}
                   className="item-row folder-row"
-                  onClick={() => onAddToExisting(name, mod)}
+                  onClick={() => onSelectExisting(name, target)}
                 >
                   <span className="badge pack-badge">PACK</span>
                   <span className="item-name">{name}</span>

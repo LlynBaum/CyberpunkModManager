@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AddToCollectionModal } from "./components/AddToCollectionModal";
+import {
+  AddToCollectionModal,
+  CollectionTarget,
+} from "./components/AddToCollectionModal";
 import { CollectionsView } from "./components/CollectionsView";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { ImportModal } from "./components/ImportModal";
@@ -34,7 +37,13 @@ type PromptState =
 
 type ConfirmState =
   | { kind: "delete_folder"; folder: Folder }
-  | { kind: "delete_mod"; mod: Mod };
+  | { kind: "delete_mod"; mod: Mod }
+  | {
+      kind: "add_folder_to_collection";
+      folder: Folder;
+      collectionName: string;
+      createCollectionFirst: boolean;
+    };
 
 function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("library");
@@ -44,7 +53,8 @@ function App() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [modToMove, setModToMove] = useState<Mod | null>(null);
-  const [modForCollection, setModForCollection] = useState<Mod | null>(null);
+  const [collectionTarget, setCollectionTarget] =
+    useState<CollectionTarget | null>(null);
   const [promptState, setPromptState] = useState<PromptState | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
@@ -315,7 +325,7 @@ function App() {
     if (!appConfig) return;
     try {
       setError(null);
-      setModForCollection(null);
+      setCollectionTarget(null);
       setBusyAction({ kind: "collection" });
       await invokeCommand("add_to_collection", {
         appConfig,
@@ -338,7 +348,7 @@ function App() {
     if (!appConfig) return;
     try {
       setError(null);
-      setModForCollection(null);
+      setCollectionTarget(null);
       setBusyAction({ kind: "collection" });
       await invokeCommand("create_collection", {
         appConfig,
@@ -357,6 +367,63 @@ function App() {
     } finally {
       setBusyAction(null);
     }
+  }
+
+  async function handleAddFolderToCollection(
+    collectionName: string,
+    folder: Folder,
+    createFirst: boolean
+  ) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "collection" });
+      if (createFirst) {
+        await invokeCommand("create_collection", {
+          appConfig,
+          collectionName,
+        });
+      }
+      await invokeCommand("add_folder_to_collection", {
+        appConfig,
+        collectionName,
+        folder,
+      });
+      if (createFirst) {
+        await refreshCollections();
+      }
+      setStatus(
+        `Added all mods from folder "${folder.name}" to "${collectionName}"`
+      );
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleSelectCollectionForTarget(
+    collectionName: string,
+    target: CollectionTarget,
+    createFirst: boolean
+  ) {
+    if (target.kind === "mod") {
+      if (createFirst) {
+        handleCreateAndAddCollection(collectionName, target.mod);
+      } else {
+        handleAddModToCollection(collectionName, target.mod);
+      }
+      return;
+    }
+
+    setCollectionTarget(null);
+    setConfirmState({
+      kind: "add_folder_to_collection",
+      folder: target.folder,
+      collectionName,
+      createCollectionFirst: createFirst,
+    });
   }
 
   async function handleRemoveModFromCollection(
@@ -913,50 +980,79 @@ function App() {
                       {isDropTarget ? "Drop to Move Here" : "Open →"}
                     </span>
                     <div
-                      className="menu-anchor"
+                      className="row-actions"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
-                        className="btn btn-icon"
+                        className="btn"
                         disabled={isBusy}
                         onClick={() =>
-                          setOpenMenuPath(isMenuOpen ? null : item.path)
+                          setCollectionTarget({
+                            kind: "folder",
+                            folder: folderObj,
+                          })
                         }
-                        title="Folder options"
+                        title="Add all mods inside this folder to a Collection"
                       >
-                        ⋯
+                        + Pack
                       </button>
-                      {isMenuOpen && (
-                        <div className="dropdown-menu">
-                          <button
-                            type="button"
-                            className="dropdown-item"
-                            onClick={() => {
-                              setOpenMenuPath(null);
-                              setPromptState({
-                                kind: "rename_folder",
-                                folder: folderObj,
-                              });
-                            }}
-                          >
-                            Rename Folder
-                          </button>
-                          <button
-                            type="button"
-                            className="dropdown-item dropdown-item-danger"
-                            onClick={() => {
-                              setOpenMenuPath(null);
-                              setConfirmState({
-                                kind: "delete_folder",
-                                folder: folderObj,
-                              });
-                            }}
-                          >
-                            Delete Folder
-                          </button>
-                        </div>
-                      )}
+                      <div className="menu-anchor">
+                        <button
+                          type="button"
+                          className="btn btn-icon"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setOpenMenuPath(isMenuOpen ? null : item.path)
+                          }
+                          title="Folder options"
+                        >
+                          ⋯
+                        </button>
+                        {isMenuOpen && (
+                          <div className="dropdown-menu">
+                            <button
+                              type="button"
+                              className="dropdown-item"
+                              onClick={() => {
+                                setOpenMenuPath(null);
+                                setCollectionTarget({
+                                  kind: "folder",
+                                  folder: folderObj,
+                                });
+                              }}
+                            >
+                              Add Folder to Pack...
+                            </button>
+                            <button
+                              type="button"
+                              className="dropdown-item"
+                              onClick={() => {
+                                setOpenMenuPath(null);
+                                setPromptState({
+                                  kind: "rename_folder",
+                                  folder: folderObj,
+                                });
+                              }}
+                            >
+                              Rename Folder
+                            </button>
+                            <button
+                              type="button"
+                              className="dropdown-item dropdown-item-danger"
+                              onClick={() => {
+                                setOpenMenuPath(null);
+                                setConfirmState({
+                                  kind: "delete_folder",
+                                  folder: folderObj,
+                                });
+                              }}
+                            >
+                              Delete Folder
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </li>
                 );
@@ -1015,7 +1111,9 @@ function App() {
                     <button
                       className="btn"
                       disabled={busyAction !== null}
-                      onClick={() => setModForCollection(modObj)}
+                      onClick={() =>
+                        setCollectionTarget({ kind: "mod", mod: modObj })
+                      }
                       title="Add this mod to a Collection"
                     >
                       + Pack
@@ -1201,13 +1299,35 @@ function App() {
         />
       )}
 
-      {modForCollection && (
+      {confirmState?.kind === "add_folder_to_collection" && (
+        <ConfirmModal
+          eyebrow="COLLECTIONS // BULK ADD FOLDER"
+          title={`Add all of "${confirmState.folder.name}" to "${confirmState.collectionName}"?`}
+          message={`This will recursively add every mod archive inside "${confirmState.folder.name}" (including any nested subfolders) to the "${confirmState.collectionName}" collection.`}
+          confirmLabel="Add All Mods"
+          variant="accent"
+          onConfirm={() =>
+            handleAddFolderToCollection(
+              confirmState.collectionName,
+              confirmState.folder,
+              confirmState.createCollectionFirst
+            )
+          }
+          onClose={() => setConfirmState(null)}
+        />
+      )}
+
+      {collectionTarget && (
         <AddToCollectionModal
-          mod={modForCollection}
+          target={collectionTarget}
           collections={collections}
-          onAddToExisting={handleAddModToCollection}
-          onCreateAndAdd={handleCreateAndAddCollection}
-          onClose={() => setModForCollection(null)}
+          onSelectExisting={(name, target) =>
+            handleSelectCollectionForTarget(name, target, false)
+          }
+          onCreateAndSelect={(name, target) =>
+            handleSelectCollectionForTarget(name, target, true)
+          }
+          onClose={() => setCollectionTarget(null)}
         />
       )}
 

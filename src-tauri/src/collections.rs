@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use crate::app_config::AppConfig;
-use crate::mods_library::{Mod};
+use crate::mods_library::{for_each_mod_in_folder, Folder, Mod};
 
 #[derive(Serialize, Deserialize)]
 pub struct Collection {
@@ -88,6 +88,26 @@ pub async fn add_to_collection(app_config: AppConfig, collection_name: String, m
     Ok(())
 }
 
+#[tauri::command]
+pub async fn add_folder_to_collection(app_config: AppConfig, collection_name: String, folder: Folder) -> Result<(), String> {
+    let collection_file = get_collection_file(&app_config.base_path);
+    let mut collections = load_collections(&collection_file)?;
+
+    if let Some(collection) = collections.get_mut(&collection_name) {
+        for_each_mod_in_folder(&folder, &mut |mod_file| {
+            if collection.iter().any(|m| m.name == mod_file.name) {
+                return Ok(());
+            }
+
+            collection.push(mod_file.clone());
+            Ok(())
+        })?;
+
+        write_collection(&collection_file, &collections)?;
+    }
+
+    Ok(())
+}
 
 #[tauri::command]
 pub async fn remove_from_collection(app_config: AppConfig, collection_name: String, mod_file: Mod) -> Result<(), String> {

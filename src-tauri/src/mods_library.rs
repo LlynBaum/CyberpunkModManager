@@ -215,7 +215,7 @@ fn delete_all_mods_from_collections(app_config: &AppConfig, folder: &Folder) -> 
     for_each_mod_in_folder(&folder, &mut |m| remove_from_all_collections(&app_config, &m))
 }
 
-fn for_each_mod_in_folder<F>(folder: &Folder, action: &mut F) -> Result<(), String>
+pub fn for_each_mod_in_folder<F>(folder: &Folder, action: &mut F) -> Result<(), String>
 where
     F: FnMut(&Mod) -> Result<(), String>,
 {

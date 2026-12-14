@@ -29,6 +29,7 @@ pub fn run() {
             collections::list_collections,
             collections::get_collection,
             collections::add_to_collection,
+            collections::add_folder_to_collection,
             collections::remove_from_collection,
             app_config::load_app_config,
             app_config::save_app_config,
