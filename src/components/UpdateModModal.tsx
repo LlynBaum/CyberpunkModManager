@@ -1,9 +1,10 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Mod } from "../types";
 
 interface UpdateModModalProps {
   mod: Mod;
   isInstalled: boolean;
+  droppedPath?: string | null;
   onUpdate: (existingMod: Mod, newArchivePath: string) => Promise<void>;
   onClose: () => void;
 }
@@ -11,15 +12,41 @@ interface UpdateModModalProps {
 export function UpdateModModal({
   mod,
   isInstalled,
+  droppedPath = null,
   onUpdate,
   onClose,
 }: UpdateModModalProps) {
-  const [archivePath, setArchivePath] = useState("");
+  const [archivePath, setArchivePath] = useState(droppedPath ?? "");
+  const [pathError, setPathError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!droppedPath) return;
+    const lower = droppedPath.toLowerCase();
+    if (
+      !lower.endsWith(".zip") &&
+      !lower.endsWith(".rar") &&
+      !lower.endsWith(".7z")
+    ) {
+      setPathError("Only .zip, .rar, and .7z archives are supported.");
+      return;
+    }
+    setPathError(null);
+    setArchivePath(droppedPath);
+  }, [droppedPath]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmed = archivePath.trim();
     if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    if (
+      !lower.endsWith(".zip") &&
+      !lower.endsWith(".rar") &&
+      !lower.endsWith(".7z")
+    ) {
+      setPathError("Only .zip, .rar, and .7z archives are supported.");
+      return;
+    }
     onClose();
     await onUpdate(mod, trimmed);
   }
@@ -45,13 +72,21 @@ export function UpdateModModal({
 
         <div className="dropzone-box">
           <span className="dropzone-title">
-            Drag & Drop the new .ZIP, .RAR, or .7Z archive
+            {archivePath
+              ? "Archive selected — click Update Archive below"
+              : "Drag & Drop the new .ZIP, .RAR, or .7Z archive"}
           </span>
           <span className="dropzone-subtitle">
-            Drop the updated mod file anywhere on this window to replace{" "}
-            <code>{mod.name}</code>
+            Drop the updated mod file anywhere on this window to fill the path
+            below and replace <code>{mod.name}</code>
           </span>
         </div>
+
+        {pathError && (
+          <div className="error-banner">
+            <span>{pathError}</span>
+          </div>
+        )}
 
         <div className="modal-note">
           {isInstalled ? (
@@ -75,12 +110,15 @@ export function UpdateModModal({
 
         <form className="settings-form" onSubmit={handleSubmit}>
           <label className="field">
-            <span className="field-label">Or enter new archive path manually</span>
+            <span className="field-label">New archive path</span>
             <input
               type="text"
               className="field-input"
               value={archivePath}
-              onChange={(e) => setArchivePath(e.target.value)}
+              onChange={(e) => {
+                setPathError(null);
+                setArchivePath(e.target.value);
+              }}
               placeholder="/home/darki/Downloads/UpdatedMod.zip"
               required
             />
@@ -94,7 +132,11 @@ export function UpdateModModal({
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-accent">
+            <button
+              type="submit"
+              className="btn btn-accent"
+              disabled={!archivePath.trim()}
+            >
               Update Archive
             </button>
           </div>

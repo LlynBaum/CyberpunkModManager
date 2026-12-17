@@ -66,6 +66,9 @@ function App() {
   const [showImport, setShowImport] = useState(false);
   const [modToMove, setModToMove] = useState<Mod | null>(null);
   const [modToUpdate, setModToUpdate] = useState<Mod | null>(null);
+  const [droppedUpdatePath, setDroppedUpdatePath] = useState<string | null>(
+    null
+  );
   const [selectedMod, setSelectedMod] = useState<Mod | null>(null);
   const [selectedModCollections, setSelectedModCollections] = useState<
     string[]
@@ -692,7 +695,8 @@ function App() {
   }
 
   async function handleUpdateModArchive(existingMod: Mod, archivePath: string) {
-    if (!appConfig) return;
+    const config = appConfigRef.current;
+    if (!config) return;
     const lower = archivePath.toLowerCase();
     if (
       !lower.endsWith(".zip") &&
@@ -707,6 +711,7 @@ function App() {
       isBusyRef.current = true;
       setError(null);
       setModToUpdate(null);
+      setDroppedUpdatePath(null);
       setBusyAction({
         kind: "update",
         modPath: existingMod.path,
@@ -715,7 +720,7 @@ function App() {
       setStatus(`Updating archive for ${existingMod.name}...`);
 
       await invokeCommand("update_mod_archive", {
-        appConfig,
+        appConfig: config,
         existingMod: {
           name: existingMod.name,
           path: existingMod.path,
@@ -729,8 +734,8 @@ function App() {
         targetFolder
           ? invokeCommand<LibraryItem[]>("get_items", { folder: targetFolder })
           : Promise.resolve<LibraryItem[] | null>(null),
-        refreshDeployedMods(),
-        refreshNexusModIds(),
+        refreshDeployedMods(config),
+        refreshNexusModIds(config),
       ]);
 
       if (content) {
@@ -903,10 +908,7 @@ function App() {
           setIsDraggingExternal(false);
           if (!isBusyRef.current && event.payload.paths.length > 0) {
             if (modToUpdateRef.current) {
-              handleUpdateModArchive(
-                modToUpdateRef.current,
-                event.payload.paths[0]
-              );
+              setDroppedUpdatePath(event.payload.paths[0]);
             } else {
               handleImportArchives(event.payload.paths);
             }
@@ -1623,8 +1625,12 @@ function App() {
         <UpdateModModal
           mod={modToUpdate}
           isInstalled={deployedMods.has(modToUpdate.name)}
+          droppedPath={droppedUpdatePath}
           onUpdate={handleUpdateModArchive}
-          onClose={() => setModToUpdate(null)}
+          onClose={() => {
+            setModToUpdate(null);
+            setDroppedUpdatePath(null);
+          }}
         />
       )}
 
