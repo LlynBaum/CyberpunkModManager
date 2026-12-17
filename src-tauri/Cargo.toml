@@ -1,6 +1,6 @@
 [package]
 name = "cyberpunkmodmanager"
-version = "0.5.0"
+version = "0.6.0"
 description = "Cyberpunk Mod Manager"
 authors = ["LlynBaum"]
 edition = "2024"
