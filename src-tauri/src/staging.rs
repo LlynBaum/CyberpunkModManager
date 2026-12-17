@@ -32,10 +32,6 @@ pub fn clear_staged_mod(base_path: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-pub fn get_staging_dir(base_path: &PathBuf) -> PathBuf {
-    base_path.join(".staging")
-}
-
 fn stage_mod(stating_path: &PathBuf, mod_file: &Mod) -> Result<Vec<PathBuf>, String> {
     let mod_staging_path = stating_path.join(&mod_file.name);
     create_dir_all(&mod_staging_path).map_err(|e| e.to_string())?;
@@ -142,8 +138,12 @@ fn ensure_stating_folder_exists(base_path: &PathBuf) -> Result<PathBuf, String> 
     Err("Couldn't create stating folder.".to_string())
 }
 
-fn get_stage_file_path(stating_path: &PathBuf) -> PathBuf {
-    stating_path.join("staged_mods.json")
+pub fn get_staging_dir(base_path: &PathBuf) -> PathBuf {
+    base_path.join(".staging")
+}
+
+fn get_stage_file_path(staging_path: &PathBuf) -> PathBuf {
+    staging_path.join("staged_mods.json")
 }
 
 #[cfg(test)]
