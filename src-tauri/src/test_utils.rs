@@ -10,6 +10,7 @@ pub fn setup_test_env() -> (tempfile::TempDir, AppConfig) {
         base_path: temp.path().join("mods"),
         game_path: temp.path().join("game"),
     };
+    
     std::fs::create_dir_all(&config.base_path).unwrap();
     std::fs::create_dir_all(&config.game_path).unwrap();
     (temp, config)

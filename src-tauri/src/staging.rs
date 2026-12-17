@@ -145,3 +145,59 @@ fn ensure_stating_folder_exists(base_path: &PathBuf) -> Result<PathBuf, String> 
 fn get_stage_file_path(stating_path: &PathBuf) -> PathBuf {
     stating_path.join("staged_mods.json")
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::extractors::ModFileType;
+    use crate::test_utils;
+    use super::*;
+
+    #[test]
+    fn stage_mod_ignore_root_files() {
+        for ext in ["txt", "md", "png", "jpg", "jpeg", "pdf", "url"] {
+            let (_temp, config) = test_utils::setup_test_env();
+            let mod_path = config.base_path.join("MyMod.zip");
+            test_utils::create_test_zip(
+                &mod_path,
+                &[
+                    ("archive/pc/mod/test.archive", "fake-mod-bytes"),
+                    (&format!("README.{}", ext), "should be ignored")
+                ]);
+
+            let mod_file = Mod {
+                name: "test".to_string(),
+                path: mod_path,
+                file_type: ModFileType::Zip
+            };
+
+            let result = stage_mod(&config.base_path, &mod_file);
+
+            assert!(result.is_ok(), "failed for extension: {ext}");
+            let file_paths = result.unwrap();
+            assert_eq!(file_paths.iter().count(), 1);
+        }
+    }
+
+    #[test]
+    fn stage_mod_return_all_valid_files() {
+        let (_temp, config) = test_utils::setup_test_env();
+        let mod_path = config.base_path.join("MyMod.zip");
+        test_utils::create_test_zip(
+            &mod_path,
+        &[
+            ("archive/pc/mod/test.archive", "fake-mod-bytes"),
+        ]);
+
+        let mod_file = Mod {
+            name: "test".to_string(),
+            path: mod_path,
+            file_type: ModFileType::Zip
+        };
+
+        let result = stage_mod(&config.base_path, &mod_file);
+        assert!(result.is_ok());
+        let file_paths = result.unwrap();
+        assert_eq!(file_paths.iter().count(), 1);
+        assert_eq!(file_paths[0].to_str().unwrap(), "archive/pc/mod/test.archive");
+    }
+}
