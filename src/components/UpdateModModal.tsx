@@ -54,9 +54,23 @@ export function UpdateModModal({
         </div>
 
         <div className="modal-note">
-          {isInstalled
-            ? "This mod is currently INSTALLED — updating will swap the archive, reinstall it automatically, and keep all of its collection memberships."
-            : "Replacing this archive deletes the old file, moves the new archive into the same folder, and updates all collections referencing it."}
+          {isInstalled ? (
+            <>
+              <strong>Currently Installed:</strong> Updating this archive will{" "}
+              <strong>automatically replace the active installation</strong> in
+              your game folder (uninstall old → install new), keep the name{" "}
+              <code>{mod.name}</code>, and preserve all collection memberships.
+            </>
+          ) : (
+            <>
+              Replaces the old archive with the new one while keeping the name{" "}
+              <code>{mod.name}</code> and all collection memberships.{" "}
+              <em>
+                (If a mod is installed when updated, its deployed files in the
+                game folder are replaced automatically too.)
+              </em>
+            </>
+          )}
         </div>
 
         <form className="settings-form" onSubmit={handleSubmit}>

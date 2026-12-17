@@ -126,7 +126,14 @@ pub async fn update_mod_archive(app_config: AppConfig, existing_mod: Mod, archiv
         return Err("Could not find target folder for mod file.".to_string())
     }
 
+    let folder_path = folder_path.unwrap().to_path_buf();
+    let file_name = archive.file_name().unwrap();
+    let dest = folder_path.join(&file_name);
+
     if archive == existing_mod.path { return Ok(()); }
+    if dest != existing_mod.path && dest.exists() {
+        return Err("File already exists, rename the file you want to import.".to_string());
+    }
 
     let is_deployed = is_mod_deployed(&app_config, &existing_mod)?;
     let collections = get_all_collection_of_mod(&app_config, &existing_mod)?;
@@ -136,24 +143,27 @@ pub async fn update_mod_archive(app_config: AppConfig, existing_mod: Mod, archiv
         uninstall_mod_internal(&app_config, &existing_mod)?;
     }
 
-    let folder_path = folder_path.unwrap().to_path_buf();
     remove_file(&existing_mod.path).map_err(|e| e.to_string())?;
     save_mod_archive(&folder_path, &archive)?;
 
-    let file_name = archive.file_name().unwrap();
-    let dest = folder_path.join(&file_name);
     let new_mod = Mod {
         name: dest.file_stem().unwrap().to_str().unwrap().to_string(),
         path: dest.clone(),
         file_type: get_file_type(dest.extension().unwrap().to_str().unwrap())
     };
 
+    let renamed_mod = if new_mod.name == existing_mod.name {
+        new_mod
+    } else {
+        rename_mod_archive_internal(&app_config, &new_mod, &existing_mod.name)?
+    };
+
     if is_deployed {
-        install_mod_internal(&app_config, &new_mod)?;
+        install_mod_internal(&app_config, &renamed_mod)?;
     }
 
     for collection in collections {
-        add_mod_to_collection(&app_config, &collection, &new_mod)?;
+        add_mod_to_collection(&app_config, &collection, &renamed_mod)?;
     }
 
     Ok(())
@@ -187,6 +197,11 @@ pub async fn move_mod(app_config: AppConfig, mod_file: Mod, target_folder: Folde
 
 #[tauri::command]
 pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: String) -> Result<(), String> {
+    rename_mod_archive_internal(&app_config, &mod_file, &new_name)?;
+    Ok(())
+}
+
+pub fn rename_mod_archive_internal(app_config: &AppConfig, mod_file: &Mod, new_name: &String) -> Result<Mod, String> {
     check_is_deployed(&app_config, &mod_file)?;
     let extension = match &mod_file.file_type {
         ModFileType::Zip => "zip".to_string(),
@@ -197,16 +212,17 @@ pub async fn rename_mod_archive(app_config: AppConfig, mod_file: Mod, new_name: 
 
     let mut new_path = mod_file.path.clone();
     new_path.set_file_name(format!("{}.{}", new_name, extension));
+
     rename_save(&mod_file.path, &new_path)?;
 
     let new_mod = Mod {
-        name: new_name,
+        name: new_name.clone(),
         path: new_path,
         file_type: get_file_type(&extension),
     };
     update_mod_name_in_collections(&app_config, &mod_file, &new_mod)?;
 
-    Ok(())
+    Ok(new_mod)
 }
 
 #[tauri::command]
