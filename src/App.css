@@ -18,26 +18,58 @@
   box-sizing: border-box;
 }
 
-body {
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
   margin: 0;
   background-color: var(--bg);
 }
 
+body {
+  overflow: hidden;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #3d435d;
+}
+
 .app {
   width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 24px;
+  height: 100vh;
+  padding: clamp(12px, 2vw, 24px);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  overflow: hidden;
 }
 
 .topbar {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
   padding-bottom: 14px;
@@ -87,7 +119,8 @@ body {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
+  flex-wrap: wrap;
 }
 
 .deployed-counter {
@@ -116,6 +149,7 @@ body {
 }
 
 .pathbar {
+  flex-shrink: 0;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -186,6 +220,7 @@ body {
 
 .error-banner,
 .status-banner {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -232,9 +267,12 @@ body {
 }
 
 .item-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 110px 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -246,6 +284,7 @@ body {
 }
 
 .item-row {
+  flex-shrink: 0;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -301,7 +340,7 @@ body {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 260px;
+  max-height: min(45vh, 360px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -358,21 +397,19 @@ body {
 }
 
 .collections-layout {
+  flex: 1;
+  min-height: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
-@media (max-width: 700px) {
-  .collections-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  grid-template-columns: clamp(230px, 24vw, 340px) minmax(0, 1fr);
+  gap: clamp(12px, 1.5vw, 20px);
+  align-items: stretch;
 }
 
 .collections-sidebar {
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -380,6 +417,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow: hidden;
 }
 
 .sidebar-header h2,
@@ -401,15 +439,19 @@ body {
 }
 
 .collection-nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .collection-nav-item {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -441,12 +483,20 @@ body {
 
 .collection-detail {
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow: hidden;
+}
+
+.collection-detail .item-list {
+  padding-bottom: 16px;
 }
 
 .collection-detail-header {
+  flex-shrink: 0;
   min-width: 0;
   display: flex;
   justify-content: space-between;
@@ -625,8 +675,9 @@ body {
 }
 
 .modal-panel {
-  width: 100%;
-  max-width: 560px;
+  width: min(640px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--accent-cyan);
   box-shadow: 0 0 28px rgba(0, 240, 255, 0.12);
@@ -759,4 +810,40 @@ body {
 .drag-overlay-box h2 {
   margin: 0;
   font-size: 22px;
+}
+
+@media (max-width: 720px), (max-height: 480px) {
+  body {
+    overflow: auto;
+  }
+
+  .app {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .item-list,
+  .collections-sidebar,
+  .collection-nav-list,
+  .collection-detail {
+    height: auto;
+    overflow: visible;
+  }
+
+  .collections-layout {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+@media (max-width: 600px) {
+  .item-row {
+    flex-wrap: wrap;
+  }
+
+  .row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
