@@ -1,6 +1,5 @@
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
-use regex::Regex;
 use crate::app_config::AppConfig;
 use crate::collections::{add_mod_to_collection, get_all_collection_of_mod, remove_from_all_collections, update_mod_name_in_collections};
 use crate::{deploy, nexus};
