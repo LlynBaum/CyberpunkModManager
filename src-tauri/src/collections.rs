@@ -72,16 +72,39 @@ pub async fn get_collection(app_config: AppConfig, collection_name: String) -> R
 }
 
 #[tauri::command]
+pub async fn list_all_collection_of_mod(app_config: AppConfig, mod_file: Mod) -> Result<Vec<String>, String> {
+    get_all_collection_of_mod(&app_config, &mod_file)
+}
+
+pub fn get_all_collection_of_mod(app_config: &AppConfig, mod_file: &Mod) -> Result<Vec<String>, String> {
+    let collection_file = get_collection_file(&app_config.base_path);
+    let collections = load_collections(&collection_file)?;
+
+    let mut result: Vec<String> = vec![];
+    for (name, mods) in collections {
+        if mods.iter().any(|m| m.name == mod_file.name) {
+            result.push(name);
+        }
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
 pub async fn add_to_collection(app_config: AppConfig, collection_name: String, mod_file: Mod) -> Result<(), String> {
+    add_mod_to_collection(&app_config, &collection_name, &mod_file)
+}
+
+pub fn add_mod_to_collection(app_config: &AppConfig, collection_name: &String, mod_file: &Mod) -> Result<(), String> {
     let collection_file = get_collection_file(&app_config.base_path);
     let mut collections = load_collections(&collection_file)?;
 
-    if let Some(collection) = collections.get_mut(&collection_name) {
+    if let Some(collection) = collections.get_mut(collection_name) {
         if collection.iter().any(|m| m.name == mod_file.name) {
             return Ok(());
         }
 
-        collection.push(mod_file);
+        collection.push(mod_file.clone());
         write_collection(&collection_file, &collections)?;
     }
 

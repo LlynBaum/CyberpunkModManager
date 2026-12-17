@@ -7,9 +7,11 @@ import {
 import { CollectionsView } from "./components/CollectionsView";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { ImportModal } from "./components/ImportModal";
+import { ModInspector } from "./components/ModInspector";
 import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { TextPromptModal } from "./components/TextPromptModal";
+import { UpdateModModal } from "./components/UpdateModModal";
 import { invokeCommand } from "./tauri";
 import {
   AppConfig,
@@ -31,6 +33,7 @@ type BusyAction =
   | { kind: "install"; modPath: string; modName: string }
   | { kind: "uninstall"; modPath: string; modName: string }
   | { kind: "move"; modPath: string; modName: string }
+  | { kind: "update"; modPath: string; modName: string }
   | { kind: "library_op" }
   | { kind: "collection" }
   | { kind: "settings" }
@@ -60,6 +63,13 @@ function App() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [modToMove, setModToMove] = useState<Mod | null>(null);
+  const [modToUpdate, setModToUpdate] = useState<Mod | null>(null);
+  const [selectedMod, setSelectedMod] = useState<Mod | null>(null);
+  const [selectedModCollections, setSelectedModCollections] = useState<
+    string[]
+  >([]);
+  const [isLoadingModCollections, setIsLoadingModCollections] = useState(false);
+  const [jumpToCollection, setJumpToCollection] = useState<string | null>(null);
   const [collectionTarget, setCollectionTarget] =
     useState<CollectionTarget | null>(null);
   const [promptState, setPromptState] = useState<PromptState | null>(null);
@@ -91,6 +101,8 @@ function App() {
   draggedModRef.current = draggedMod;
   const activeTabRef = useRef<ActiveTab>(activeTab);
   activeTabRef.current = activeTab;
+  const modToUpdateRef = useRef<Mod | null>(modToUpdate);
+  modToUpdateRef.current = modToUpdate;
 
   // Close any open `⋯` row action menu when clicking anywhere outside
   useEffect(() => {
@@ -124,6 +136,36 @@ function App() {
     });
     setCollections(names.sort((a, b) => a.localeCompare(b)));
   }
+
+  async function refreshSelectedModCollections(
+    mod: Mod | null = selectedMod,
+    config: AppConfig | null = appConfig
+  ) {
+    if (!mod || !config) {
+      setSelectedModCollections([]);
+      return;
+    }
+    try {
+      setIsLoadingModCollections(true);
+      const names = await invokeCommand<string[]>(
+        "list_all_collection_of_mod",
+        {
+          appConfig: config,
+          modFile: mod,
+        }
+      );
+      setSelectedModCollections(names.sort((a, b) => a.localeCompare(b)));
+    } catch (err) {
+      setSelectedModCollections([]);
+      setError(formatErr(err));
+    } finally {
+      setIsLoadingModCollections(false);
+    }
+  }
+
+  useEffect(() => {
+    refreshSelectedModCollections(selectedMod, appConfig);
+  }, [selectedMod, appConfig]);
 
   async function reloadCurrentFolder() {
     if (!currentFolder) return;
@@ -237,6 +279,9 @@ function App() {
         modFile: mod,
         newName,
       });
+      if (selectedMod?.path === mod.path) {
+        setSelectedMod(null);
+      }
       await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
       setStatus(`Renamed "${mod.name}" to "${newName}"`);
     } catch (err) {
@@ -255,6 +300,9 @@ function App() {
         appConfig,
         modFile: mod,
       });
+      if (selectedMod?.path === mod.path) {
+        setSelectedMod(null);
+      }
       await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
       setStatus(`Deleted "${mod.name}"`);
     } catch (err) {
@@ -339,6 +387,9 @@ function App() {
         collectionName,
         modFile: mod,
       });
+      if (selectedMod?.name === mod.name) {
+        await refreshSelectedModCollections(selectedMod, appConfig);
+      }
       setStatus(`Added ${mod.name} to "${collectionName}"`);
     } catch (err) {
       setStatus(null);
@@ -367,6 +418,9 @@ function App() {
         modFile: mod,
       });
       await refreshCollections();
+      if (selectedMod?.name === mod.name) {
+        await refreshSelectedModCollections(selectedMod, appConfig);
+      }
       setStatus(`Created "${collectionName}" and added ${mod.name}`);
     } catch (err) {
       setStatus(null);
@@ -446,6 +500,9 @@ function App() {
         collectionName,
         modFile: mod,
       });
+      if (selectedMod?.name === mod.name) {
+        await refreshSelectedModCollections(selectedMod, appConfig);
+      }
       setStatus(`Removed ${mod.name} from "${collectionName}"`);
     } catch (err) {
       setStatus(null);
@@ -564,6 +621,9 @@ function App() {
         targetFolder,
       });
 
+      if (selectedMod?.path === mod.path) {
+        setSelectedMod(null);
+      }
       await reloadCurrentFolder();
       setStatus(`Moved ${mod.name} to "${targetFolder.name}"`);
     } catch (err) {
@@ -574,22 +634,79 @@ function App() {
     }
   }
 
-  async function handleInstallMod(item: Extract<LibraryItem, { type: "mod" }>) {
+  async function handleUpdateModArchive(existingMod: Mod, archivePath: string) {
+    if (!appConfig) return;
+    const lower = archivePath.toLowerCase();
+    if (
+      !lower.endsWith(".zip") &&
+      !lower.endsWith(".rar") &&
+      !lower.endsWith(".7z")
+    ) {
+      setError("Only .zip, .rar, and .7z archives can be used to update a mod.");
+      return;
+    }
+
+    try {
+      isBusyRef.current = true;
+      setError(null);
+      setModToUpdate(null);
+      setBusyAction({
+        kind: "update",
+        modPath: existingMod.path,
+        modName: existingMod.name,
+      });
+      setStatus(`Updating archive for ${existingMod.name}...`);
+
+      await invokeCommand("update_mod_archive", {
+        appConfig,
+        existingMod: {
+          name: existingMod.name,
+          path: existingMod.path,
+          file_type: existingMod.file_type,
+        },
+        archive: archivePath,
+      });
+
+      const targetFolder = currentFolderRef.current;
+      const [content] = await Promise.all([
+        targetFolder
+          ? invokeCommand<LibraryItem[]>("get_items", { folder: targetFolder })
+          : Promise.resolve<LibraryItem[] | null>(null),
+        refreshDeployedMods(),
+      ]);
+
+      if (content) {
+        setItems(content);
+      }
+      if (selectedMod?.path === existingMod.path) {
+        setSelectedMod(null);
+      }
+      setStatus(`Updated archive for ${existingMod.name}`);
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      isBusyRef.current = false;
+      setBusyAction(null);
+    }
+  }
+
+  async function handleInstallMod(mod: Mod) {
     if (!appConfig) return;
     try {
       setError(null);
-      setBusyAction({ kind: "install", modPath: item.path, modName: item.name });
-      setStatus(`Unpacking & installing ${item.name}...`);
+      setBusyAction({ kind: "install", modPath: mod.path, modName: mod.name });
+      setStatus(`Unpacking & installing ${mod.name}...`);
       await invokeCommand("install_mod", {
         appConfig,
         modFile: {
-          name: item.name,
-          path: item.path,
-          file_type: item.file_type,
+          name: mod.name,
+          path: mod.path,
+          file_type: mod.file_type,
         },
       });
       await refreshDeployedMods();
-      setStatus(`Installed ${item.name}`);
+      setStatus(`Installed ${mod.name}`);
     } catch (err) {
       setStatus(null);
       setError(formatErr(err));
@@ -598,29 +715,29 @@ function App() {
     }
   }
 
-  async function handleUninstallMod(item: Extract<LibraryItem, { type: "mod" }>) {
+  async function handleUninstallMod(mod: Mod) {
     if (!appConfig) return;
     try {
       setError(null);
       setBusyAction({
         kind: "uninstall",
-        modPath: item.path,
-        modName: item.name,
+        modPath: mod.path,
+        modName: mod.name,
       });
-      setStatus(`Uninstalling ${item.name}...`);
+      setStatus(`Uninstalling ${mod.name}...`);
       await invokeCommand("uninstall_mod", {
         appConfig,
         modFile: {
-          name: item.name,
-          path: item.path,
-          file_type: item.file_type,
+          name: mod.name,
+          path: mod.path,
+          file_type: mod.file_type,
         },
       });
       await refreshDeployedMods();
-      setStatus(`Uninstalled ${item.name}`);
+      setStatus(`Uninstalled ${mod.name}`);
     } catch (err) {
       setStatus(null);
-      setError(String(err));
+      setError(formatErr(err));
     } finally {
       setBusyAction(null);
     }
@@ -653,6 +770,7 @@ function App() {
         folder,
       });
       setItems(content);
+      setSelectedMod(null);
       if (pushToStack) {
         setFolderStack((prev) => [...prev, folder]);
       }
@@ -725,7 +843,14 @@ function App() {
         } else if (event.payload.type === "drop") {
           setIsDraggingExternal(false);
           if (!isBusyRef.current && event.payload.paths.length > 0) {
-            handleImportArchives(event.payload.paths);
+            if (modToUpdateRef.current) {
+              handleUpdateModArchive(
+                modToUpdateRef.current,
+                event.payload.paths[0]
+              );
+            } else {
+              handleImportArchives(event.payload.paths);
+            }
           }
         }
       })
@@ -748,9 +873,19 @@ function App() {
       {isDraggingExternal && currentFolder && activeTab === "library" && (
         <div className="drag-overlay">
           <div className="drag-overlay-box">
-            <span className="eyebrow">DROP ARCHIVES TO IMPORT</span>
-            <h2>Import into "{currentFolder.name}"</h2>
-            <span className="current-path">{currentFolder.path}</span>
+            {modToUpdate ? (
+              <>
+                <span className="eyebrow">DROP ARCHIVE TO REPLACE</span>
+                <h2>Update "{modToUpdate.name}"</h2>
+                <span className="current-path">{modToUpdate.path}</span>
+              </>
+            ) : (
+              <>
+                <span className="eyebrow">DROP ARCHIVES TO IMPORT</span>
+                <h2>Import into "{currentFolder.name}"</h2>
+                <span className="current-path">{currentFolder.path}</span>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -931,9 +1066,14 @@ function App() {
             {isBusy && <div className="progress-line" />}
           </div>
 
-          <ul
-            className={`item-list ${isLoadingFolder ? "item-list-loading" : ""}`}
+          <div
+            className={`library-content ${
+              selectedMod ? "library-content-with-inspector" : ""
+            }`}
           >
+            <ul
+              className={`item-list ${isLoadingFolder ? "item-list-loading" : ""}`}
+            >
             {isLoadingFolder && items.length === 0 && (
               <li className="empty-state">
                 <span className="btn-busy">
@@ -1083,6 +1223,10 @@ function App() {
                 busyAction.modPath === item.path;
               const isMovingThis =
                 busyAction?.kind === "move" && busyAction.modPath === item.path;
+              const isUpdatingThis =
+                busyAction?.kind === "update" &&
+                busyAction.modPath === item.path;
+              const isSelected = selectedMod?.path === item.path;
               const isDraggingThis = draggedMod?.path === item.path;
               const isMenuOpen = openMenuPath === item.path;
 
@@ -1090,6 +1234,9 @@ function App() {
                 <li
                   key={item.path}
                   draggable={busyAction === null}
+                  onClick={() =>
+                    setSelectedMod(isSelected ? null : modObj)
+                  }
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move";
                     e.dataTransfer.setData("text/plain", item.path);
@@ -1101,7 +1248,9 @@ function App() {
                   }}
                   className={`item-row mod-row ${
                     isInstalled ? "mod-row-installed" : ""
-                  } ${isDraggingThis ? "mod-row-dragging" : ""}`}
+                  } ${isSelected ? "mod-row-selected" : ""} ${
+                    isDraggingThis ? "mod-row-dragging" : ""
+                  }`}
                 >
                   <span
                     className="drag-handle"
@@ -1112,13 +1261,20 @@ function App() {
                   <span className="badge mod-badge">
                     {formatModFileType(item.file_type)}
                   </span>
-                  <span className="item-name">
-                    {isMovingThis ? `Moving ${item.name}...` : item.name}
+                  <span className="item-name" title={item.name}>
+                    {isUpdatingThis
+                      ? `Updating ${item.name}...`
+                      : isMovingThis
+                        ? `Moving ${item.name}...`
+                        : item.name}
                   </span>
                   {isInstalled && (
                     <span className="badge installed-badge">INSTALLED</span>
                   )}
-                  <div className="row-actions">
+                  <div
+                    className="row-actions"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       className="btn"
                       disabled={busyAction !== null}
@@ -1132,7 +1288,7 @@ function App() {
                     <button
                       className={`btn ${isInstalled ? "" : "btn-accent"}`}
                       disabled={busyAction !== null}
-                      onClick={() => handleInstallMod(item)}
+                      onClick={() => handleInstallMod(modObj)}
                     >
                       {isInstallingThis ? (
                         <span className="btn-busy">
@@ -1148,7 +1304,7 @@ function App() {
                       <button
                         className="btn btn-danger"
                         disabled={busyAction !== null}
-                        onClick={() => handleUninstallMod(item)}
+                        onClick={() => handleUninstallMod(modObj)}
                       >
                         {isUninstallingThis ? (
                           <span className="btn-busy">
@@ -1177,6 +1333,16 @@ function App() {
                       </button>
                       {isMenuOpen && (
                         <div className="dropdown-menu">
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              setModToUpdate(modObj);
+                            }}
+                          >
+                            Update Archive...
+                          </button>
                           <button
                             type="button"
                             className="dropdown-item"
@@ -1234,12 +1400,36 @@ function App() {
                 </li>
               );
             })}
-          </ul>
+            </ul>
+
+            {selectedMod && (
+              <ModInspector
+                mod={selectedMod}
+                isInstalled={deployedMods.has(selectedMod.name)}
+                collections={selectedModCollections}
+                isLoadingCollections={isLoadingModCollections}
+                isBusy={isBusy}
+                onClose={() => setSelectedMod(null)}
+                onInstall={handleInstallMod}
+                onUninstall={handleUninstallMod}
+                onUpdateArchive={(m) => setModToUpdate(m)}
+                onAddToCollection={(m) =>
+                  setCollectionTarget({ kind: "mod", mod: m })
+                }
+                onRemoveFromCollection={handleRemoveModFromCollection}
+                onOpenCollection={(name) => {
+                  setJumpToCollection(name);
+                  setActiveTab("collections");
+                }}
+              />
+            )}
+          </div>
         </>
       ) : (
         <CollectionsView
           appConfig={appConfig}
           collections={collections}
+          initialSelectedName={jumpToCollection}
           deployedMods={deployedMods}
           isBusy={isBusy}
           onCreateCollection={handleCreateCollection}
@@ -1343,6 +1533,15 @@ function App() {
             handleSelectCollectionForTarget(name, target, true)
           }
           onClose={() => setCollectionTarget(null)}
+        />
+      )}
+
+      {modToUpdate && (
+        <UpdateModModal
+          mod={modToUpdate}
+          isInstalled={deployedMods.has(modToUpdate.name)}
+          onUpdate={handleUpdateModArchive}
+          onClose={() => setModToUpdate(null)}
         />
       )}
 

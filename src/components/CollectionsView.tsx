@@ -7,6 +7,7 @@ import { TextPromptModal } from "./TextPromptModal";
 interface CollectionsViewProps {
   appConfig: AppConfig;
   collections: string[];
+  initialSelectedName?: string | null;
   deployedMods: Set<string>;
   isBusy: boolean;
   onCreateCollection: (name: string) => Promise<void>;
@@ -20,6 +21,7 @@ interface CollectionsViewProps {
 export function CollectionsView({
   appConfig,
   collections,
+  initialSelectedName = null,
   deployedMods,
   isBusy,
   onCreateCollection,
@@ -30,7 +32,9 @@ export function CollectionsView({
   onError,
 }: CollectionsViewProps) {
   const [selectedName, setSelectedName] = useState<string | null>(
-    collections[0] ?? null
+    initialSelectedName && collections.includes(initialSelectedName)
+      ? initialSelectedName
+      : collections[0] ?? null
   );
   const [activeCollection, setActiveCollection] = useState<Collection | null>(
     null
@@ -39,6 +43,12 @@ export function CollectionsView({
   const [newPackName, setNewPackName] = useState("");
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+
+  useEffect(() => {
+    if (initialSelectedName && collections.includes(initialSelectedName)) {
+      setSelectedName(initialSelectedName);
+    }
+  }, [initialSelectedName, collections]);
 
   useEffect(() => {
     if (selectedName && collections.includes(selectedName)) return;

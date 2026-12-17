@@ -36,10 +36,18 @@ pub fn clear_all_mods(app_config: &AppConfig) -> Result<(), String> {
     Ok(())
 }
 
-pub fn check_is_deployed(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
+pub fn is_mod_deployed(app_config: &AppConfig, mod_file: &Mod) -> Result<bool, String> {
     let stating_path = get_staging_dir(&app_config.base_path);
     let deployed_map = load_deploy_file(&stating_path)?;
     if deployed_map.contains_key(&mod_file.name) {
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
+pub fn check_is_deployed(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
+    if is_mod_deployed(app_config, mod_file)? {
         return Err("Mod is still installed.".to_string());
     }
     

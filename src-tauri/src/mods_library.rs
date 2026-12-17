@@ -1,11 +1,11 @@
-use std::fs::{create_dir_all, read_dir, rename};
+use std::fs::{create_dir_all, read_dir, remove_file, rename};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
 use crate::app_config::AppConfig;
-use crate::collections::{remove_from_all_collections, update_mod_name_in_collections};
-use crate::deploy;
+use crate::collections::{add_mod_to_collection, get_all_collection_of_mod, remove_from_all_collections, update_mod_name_in_collections};
+use crate::{deploy};
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
-use crate::deploy::{check_is_deployed, deploy_mod};
+use crate::deploy::{check_is_deployed, deploy_mod, is_mod_deployed};
 use crate::extractors::ModFileType;
 use crate::extractors::ModFileType::Unknown;
 
@@ -100,14 +100,62 @@ pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), 
         return Err("Tried to import something else then a fil.".to_string())
     }
 
-    let file_name = archive.file_name().unwrap();
-    let dest = folder.path.join(&file_name);
+    save_mod_archive(&folder.path, &archive)
+}
 
-    if archive == dest {
+fn save_mod_archive(folder: &PathBuf, archive: &PathBuf) -> Result<(), String> {
+    let file_name = archive.file_name().unwrap();
+    let dest = folder.join(&file_name);
+
+    if archive == &dest {
         return Ok(());
     }
 
     rename_save(&archive, &dest)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_mod_archive(app_config: AppConfig, existing_mod: Mod, archive: PathBuf) -> Result<(), String> {
+    if !archive.is_file() {
+        return Err("Tried to import something else then a fil.".to_string())
+    }
+
+    let folder_path = existing_mod.path.parent();
+    if folder_path.is_none() {
+        return Err("Could not find target folder for mod file.".to_string())
+    }
+
+    if archive == existing_mod.path { return Ok(()); }
+
+    let is_deployed = is_mod_deployed(&app_config, &existing_mod)?;
+    let collections = get_all_collection_of_mod(&app_config, &existing_mod)?;
+
+    remove_from_all_collections(&app_config, &existing_mod)?;
+    if is_deployed {
+        uninstall_mod_internal(&app_config, &existing_mod)?;
+    }
+
+    let folder_path = folder_path.unwrap().to_path_buf();
+    remove_file(&existing_mod.path).map_err(|e| e.to_string())?;
+    save_mod_archive(&folder_path, &archive)?;
+
+    let file_name = archive.file_name().unwrap();
+    let dest = folder_path.join(&file_name);
+    let new_mod = Mod {
+        name: dest.file_stem().unwrap().to_str().unwrap().to_string(),
+        path: dest.clone(),
+        file_type: get_file_type(dest.extension().unwrap().to_str().unwrap())
+    };
+
+    if is_deployed {
+        install_mod_internal(&app_config, &new_mod)?;
+    }
+
+    for collection in collections {
+        add_mod_to_collection(&app_config, &collection, &new_mod)?;
+    }
+
     Ok(())
 }
 
@@ -234,12 +282,20 @@ where
 
 #[tauri::command]
 pub async fn install_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    install_mod_internal(&app_config, &mod_file)
+}
+
+pub fn install_mod_internal(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
     let files = get_mod_paths(&app_config.base_path, &mod_file)?;
     deploy_mod(&app_config, &mod_file, &files)
 }
 
 #[tauri::command]
 pub async fn uninstall_mod(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    uninstall_mod_internal(&app_config, &mod_file)
+}
+
+pub fn uninstall_mod_internal(app_config: &AppConfig, mod_file: &Mod) -> Result<(), String> {
     deploy::uninstall_mod(&app_config, &mod_file)?;
     remove_staged_mod(&app_config.base_path, &mod_file.name)?;
     Ok(())
