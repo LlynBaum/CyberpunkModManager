@@ -97,3 +97,101 @@ fn load_nexus_file(base_path: &PathBuf) -> Result<HashMap<String, String>, Strin
 fn get_nexus_map_file(base_path: &PathBuf) -> PathBuf {
     base_path.join(".nexus_map.json")
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_utils;
+    use super::*;
+
+    #[test]
+    fn extract_standard_nexus_id() {
+        let path = PathBuf::from("/tmp/redscript-1511-0-5-32-1729621740.zip");
+        assert_eq!(extract_nexus_id(&path), Some("1511".to_string()));
+    }
+
+    #[test]
+    fn extract_iso_nexus_id() {
+        let path = PathBuf::from("/tmp/RED4ext 2380 1.31.0 2026-10-24T17-28Z zhqmhWWqS.zip");
+        assert_eq!(extract_nexus_id(&path), Some("2380".to_string()));
+    }
+
+    #[test]
+    fn set_nexus_mod_id_add_id() {
+        let (_temp, config) = test_utils::setup_test_env();
+
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &Some("123".to_string()));
+        assert_eq!(result, Ok(()));
+
+        let file_io_result = load_nexus_file(&config.base_path);
+        assert_eq!(file_io_result.is_ok(), true);
+
+        let map = file_io_result.unwrap();
+        assert_eq!(map.contains_key("test"), true);
+        assert_eq!(map.get("test"), Some(&"123".to_string()));
+    }
+
+    #[test]
+    fn set_nexus_mod_id_replace_existing() {
+        let (_temp, config) = test_utils::setup_test_env();
+
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &Some("123".to_string()));
+        assert_eq!(result, Ok(()));
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &Some("321".to_string()));
+        assert_eq!(result, Ok(()));
+
+        let file_io_result = load_nexus_file(&config.base_path);
+        assert_eq!(file_io_result.is_ok(), true);
+
+        let map = file_io_result.unwrap();
+        assert_eq!(map.contains_key("test"), true);
+        assert_eq!(map.get("test"), Some(&"321".to_string()));
+    }
+
+    #[test]
+    fn set_nexus_mod_id_remove() {
+        let (_temp, config) = test_utils::setup_test_env();
+
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &Some("123".to_string()));
+        assert_eq!(result, Ok(()));
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &None);
+        assert_eq!(result, Ok(()));
+
+        let file_io_result = load_nexus_file(&config.base_path);
+        assert_eq!(file_io_result.is_ok(), true);
+
+        let map = file_io_result.unwrap();
+        assert_eq!(map.contains_key("test"), false);
+    }
+
+    #[test]
+    fn update_mod_name_in_nexus_map_does_nothing() {
+        let (_temp, config) = test_utils::setup_test_env();
+
+        let result = update_mod_name_in_nexus_map(&config, &"test".to_string(), &"renamed".to_string());
+        assert_eq!(result, Ok(()));
+
+        let file_io_result = load_nexus_file(&config.base_path);
+        assert_eq!(file_io_result.is_ok(), true);
+
+        let map = file_io_result.unwrap();
+        assert_eq!(map.is_empty(), true);
+    }
+
+    #[test]
+    fn update_mod_name_in_nexus_map_renames_key() {
+        let (_temp, config) = test_utils::setup_test_env();
+
+        let result = set_nexus_mod_id_internal(&config, &"test".to_string(), &Some("123".to_string()));
+        assert_eq!(result, Ok(()));
+
+        let result = update_mod_name_in_nexus_map(&config, &"test".to_string(), &"renamed".to_string());
+        assert_eq!(result, Ok(()));
+
+        let file_io_result = load_nexus_file(&config.base_path);
+        assert_eq!(file_io_result.is_ok(), true);
+
+        let map = file_io_result.unwrap();
+        assert_eq!(map.contains_key("renamed"), true);
+        assert_eq!(map.get("renamed"), Some(&"123".to_string()));
+    }
+}
