@@ -1,8 +1,11 @@
+import { FormEvent, useEffect, useState } from "react";
+import { getNexusUrlForMod, parseNexusIdInput } from "../nexus";
 import { formatModFileType, Mod } from "../types";
 
 interface ModInspectorProps {
   mod: Mod;
   isInstalled: boolean;
+  savedNexusId?: string;
   collections: string[];
   isLoadingCollections: boolean;
   isBusy: boolean;
@@ -10,6 +13,8 @@ interface ModInspectorProps {
   onInstall: (mod: Mod) => void;
   onUninstall: (mod: Mod) => void;
   onUpdateArchive: (mod: Mod) => void;
+  onOpenOnNexus: (mod: Mod) => void;
+  onSaveNexusId: (modName: string, nexusId: string | null) => Promise<void>;
   onAddToCollection: (mod: Mod) => void;
   onRemoveFromCollection: (collectionName: string, mod: Mod) => void;
   onOpenCollection: (collectionName: string) => void;
@@ -18,6 +23,7 @@ interface ModInspectorProps {
 export function ModInspector({
   mod,
   isInstalled,
+  savedNexusId,
   collections,
   isLoadingCollections,
   isBusy,
@@ -25,10 +31,43 @@ export function ModInspector({
   onInstall,
   onUninstall,
   onUpdateArchive,
+  onOpenOnNexus,
+  onSaveNexusId,
   onAddToCollection,
   onRemoveFromCollection,
   onOpenCollection,
 }: ModInspectorProps) {
+  const nexus = getNexusUrlForMod(mod.name, savedNexusId);
+  const [isEditingId, setIsEditingId] = useState(false);
+  const [idInput, setIdInput] = useState(savedNexusId ?? nexus.modId ?? "");
+  const [idError, setIdError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIsEditingId(false);
+    setIdInput(savedNexusId ?? nexus.modId ?? "");
+    setIdError(null);
+  }, [mod.path, savedNexusId]);
+
+  async function handleSubmitNexusId(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = idInput.trim();
+    if (!trimmed) {
+      await onSaveNexusId(mod.name, null);
+      setIsEditingId(false);
+      return;
+    }
+
+    const parsed = parseNexusIdInput(trimmed);
+    if (!parsed) {
+      setIdError("Enter a numeric Mod ID (e.g. 107) or paste a Nexus Mod URL.");
+      return;
+    }
+
+    setIdError(null);
+    await onSaveNexusId(mod.name, parsed);
+    setIsEditingId(false);
+  }
+
   return (
     <aside className="inspector-sidebar" aria-label="Mod details">
       <div className="inspector-header">
@@ -62,6 +101,88 @@ export function ModInspector({
         </div>
       </div>
 
+      <div className="inspector-section">
+        <div className="inspector-section-header">
+          <span className="eyebrow">NEXUS MOD ID</span>
+          {!isEditingId && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={isBusy}
+              onClick={() => {
+                setIdInput(savedNexusId ?? nexus.modId ?? "");
+                setIdError(null);
+                setIsEditingId(true);
+              }}
+            >
+              {savedNexusId ? "Edit" : "Set ID"}
+            </button>
+          )}
+        </div>
+
+        {isEditingId ? (
+          <form className="nexus-id-form" onSubmit={handleSubmitNexusId}>
+            <input
+              type="text"
+              className="field-input"
+              value={idInput}
+              onChange={(e) => {
+                setIdError(null);
+                setIdInput(e.target.value);
+              }}
+              placeholder="ID (e.g. 107) or Nexus URL..."
+              autoFocus
+            />
+            {idError && <span className="nexus-id-error">{idError}</span>}
+            <div className="nexus-id-actions">
+              <button
+                type="submit"
+                className="btn btn-sm btn-accent"
+                disabled={isBusy}
+              >
+                Save
+              </button>
+              {savedNexusId && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    await onSaveNexusId(mod.name, null);
+                    setIsEditingId(false);
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setIsEditingId(false);
+                  setIdError(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="nexus-id-display">
+            {nexus.modId ? (
+              <>
+                <span className="nexus-id-value">#{nexus.modId}</span>
+                <span className="nexus-id-source">
+                  {nexus.source === "saved" ? "Saved" : "Detected from filename"}
+                </span>
+              </>
+            ) : (
+              <span className="nexus-id-empty">Not linked (uses search)</span>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="inspector-actions">
         <button
           type="button"
@@ -88,6 +209,14 @@ export function ModInspector({
           onClick={() => onUpdateArchive(mod)}
         >
           ↻ Update Archive...
+        </button>
+        <button
+          type="button"
+          className="btn inspector-nexus-btn"
+          onClick={() => onOpenOnNexus(mod)}
+          title={nexus.url}
+        >
+          {nexus.label}
         </button>
       </div>
 

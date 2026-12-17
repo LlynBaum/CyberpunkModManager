@@ -4,6 +4,7 @@ mod deploy;
 mod extractors;
 mod collections;
 mod app_config;
+mod nexus;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -33,6 +34,8 @@ pub fn run() {
             collections::add_to_collection,
             collections::add_folder_to_collection,
             collections::remove_from_collection,
+            nexus::get_nexus_mod_ids,
+            nexus::set_nexus_mod_id,
             app_config::load_app_config,
             app_config::save_app_config,
         ])

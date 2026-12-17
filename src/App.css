@@ -485,6 +485,46 @@ body {
   line-height: 1.4;
 }
 
+.nexus-id-display {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 7px 10px;
+}
+
+.nexus-id-value {
+  font-family: monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f0ad5e;
+}
+
+.nexus-id-source,
+.nexus-id-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.nexus-id-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nexus-id-error {
+  font-size: 12px;
+  color: #ff85ab;
+}
+
+.nexus-id-actions {
+  display: flex;
+  gap: 6px;
+}
+
 .inspector-actions {
   flex-shrink: 0;
   display: flex;
@@ -508,6 +548,19 @@ body {
 .inspector-update-btn:hover:not(:disabled) {
   background: rgba(0, 240, 255, 0.16);
   border-color: var(--accent-cyan);
+}
+
+.inspector-nexus-btn {
+  flex-basis: 100%;
+  border-color: rgba(217, 143, 64, 0.45);
+  color: #f0ad5e;
+  background: rgba(217, 143, 64, 0.08);
+}
+
+.inspector-nexus-btn:hover:not(:disabled) {
+  background: rgba(217, 143, 64, 0.18);
+  border-color: #f0ad5e;
+  color: #ffd099;
 }
 
 .inspector-collections {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AddToCollectionModal,
   CollectionTarget,
@@ -12,6 +13,7 @@ import { MoveModModal } from "./components/MoveModModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { TextPromptModal } from "./components/TextPromptModal";
 import { UpdateModModal } from "./components/UpdateModModal";
+import { getNexusUrlForMod } from "./nexus";
 import { invokeCommand } from "./tauri";
 import {
   AppConfig,
@@ -82,6 +84,7 @@ function App() {
   const [folderStack, setFolderStack] = useState<Folder[]>([]);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [deployedMods, setDeployedMods] = useState<Set<string>>(new Set());
+  const [nexusModIds, setNexusModIds] = useState<Record<string, string>>({});
   const [isLoadingFolder, setIsLoadingFolder] = useState(false);
   const [busyAction, setBusyAction] = useState<BusyAction | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +96,8 @@ function App() {
   const isBusy = isLoadingFolder || busyAction !== null;
 
   // Keep latest state accessible inside the native OS drag-and-drop listener
+  const appConfigRef = useRef<AppConfig | null>(appConfig);
+  appConfigRef.current = appConfig;
   const currentFolderRef = useRef<Folder | undefined>(currentFolder);
   currentFolderRef.current = currentFolder;
   const isBusyRef = useRef(isBusy);
@@ -135,6 +140,15 @@ function App() {
       appConfig: config,
     });
     setCollections(names.sort((a, b) => a.localeCompare(b)));
+  }
+
+  async function refreshNexusModIds(config: AppConfig | null = appConfig) {
+    if (!config) return;
+    const ids = await invokeCommand<Record<string, string>>(
+      "get_nexus_mod_ids",
+      { appConfig: config }
+    );
+    setNexusModIds(ids);
   }
 
   async function refreshSelectedModCollections(
@@ -183,6 +197,7 @@ function App() {
         invokeCommand<Folder>("get_root_folder", { appConfig: config }),
         refreshDeployedMods(config),
         refreshCollections(config),
+        refreshNexusModIds(config),
       ]);
       const content = await invokeCommand<LibraryItem[]>("get_items", {
         folder: root,
@@ -282,7 +297,11 @@ function App() {
       if (selectedMod?.path === mod.path) {
         setSelectedMod(null);
       }
-      await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
+      await Promise.all([
+        reloadCurrentFolder(),
+        refreshDeployedMods(),
+        refreshNexusModIds(),
+      ]);
       setStatus(`Renamed "${mod.name}" to "${newName}"`);
     } catch (err) {
       setStatus(null);
@@ -303,7 +322,11 @@ function App() {
       if (selectedMod?.path === mod.path) {
         setSelectedMod(null);
       }
-      await Promise.all([reloadCurrentFolder(), refreshDeployedMods()]);
+      await Promise.all([
+        reloadCurrentFolder(),
+        refreshDeployedMods(),
+        refreshNexusModIds(),
+      ]);
       setStatus(`Deleted "${mod.name}"`);
     } catch (err) {
       setStatus(null);
@@ -554,7 +577,8 @@ function App() {
 
   async function handleImportArchives(paths: string[]) {
     const target = currentFolderRef.current;
-    if (!target || paths.length === 0) return;
+    const config = appConfigRef.current;
+    if (!target || !config || paths.length === 0) return;
 
     const validPaths = paths.filter((p) => {
       const lower = p.toLowerCase();
@@ -581,14 +605,16 @@ function App() {
 
       for (const archive of validPaths) {
         await invokeCommand("import_mod_archive", {
+          appConfig: config,
           folder: target,
           archive,
         });
       }
 
-      const content = await invokeCommand<LibraryItem[]>("get_items", {
-        folder: target,
-      });
+      const [content] = await Promise.all([
+        invokeCommand<LibraryItem[]>("get_items", { folder: target }),
+        refreshNexusModIds(config),
+      ]);
       setItems(content);
       setStatus(
         `Imported ${validPaths.length} archive${validPaths.length > 1 ? "s" : ""}`
@@ -634,6 +660,37 @@ function App() {
     }
   }
 
+  async function handleOpenOnNexus(mod: Mod) {
+    try {
+      setError(null);
+      const { url } = getNexusUrlForMod(mod.name, nexusModIds[mod.name]);
+      await openUrl(url);
+    } catch (err) {
+      setError(formatErr(err));
+    }
+  }
+
+  async function handleSaveNexusId(modName: string, nexusId: string | null) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      await invokeCommand("set_nexus_mod_id", {
+        appConfig,
+        modName,
+        nexusId,
+      });
+      await refreshNexusModIds();
+      setStatus(
+        nexusId
+          ? `Linked "${modName}" to Nexus Mod #${nexusId}`
+          : `Cleared Nexus Mod ID for "${modName}"`
+      );
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    }
+  }
+
   async function handleUpdateModArchive(existingMod: Mod, archivePath: string) {
     if (!appConfig) return;
     const lower = archivePath.toLowerCase();
@@ -673,6 +730,7 @@ function App() {
           ? invokeCommand<LibraryItem[]>("get_items", { folder: targetFolder })
           : Promise.resolve<LibraryItem[] | null>(null),
         refreshDeployedMods(),
+        refreshNexusModIds(),
       ]);
 
       if (content) {
@@ -791,6 +849,7 @@ function App() {
       openFolder(currentFolder, false),
       refreshDeployedMods(),
       refreshCollections(),
+      refreshNexusModIds(),
     ]);
   }
 
@@ -1338,6 +1397,27 @@ function App() {
                             className="dropdown-item"
                             onClick={() => {
                               setOpenMenuPath(null);
+                              handleOpenOnNexus(modObj);
+                            }}
+                            title={
+                              getNexusUrlForMod(
+                                modObj.name,
+                                nexusModIds[modObj.name]
+                              ).url
+                            }
+                          >
+                            {
+                              getNexusUrlForMod(
+                                modObj.name,
+                                nexusModIds[modObj.name]
+                              ).label
+                            }
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
                               setModToUpdate(modObj);
                             }}
                           >
@@ -1406,6 +1486,7 @@ function App() {
               <ModInspector
                 mod={selectedMod}
                 isInstalled={deployedMods.has(selectedMod.name)}
+                savedNexusId={nexusModIds[selectedMod.name]}
                 collections={selectedModCollections}
                 isLoadingCollections={isLoadingModCollections}
                 isBusy={isBusy}
@@ -1413,6 +1494,8 @@ function App() {
                 onInstall={handleInstallMod}
                 onUninstall={handleUninstallMod}
                 onUpdateArchive={(m) => setModToUpdate(m)}
+                onOpenOnNexus={handleOpenOnNexus}
+                onSaveNexusId={handleSaveNexusId}
                 onAddToCollection={(m) =>
                   setCollectionTarget({ kind: "mod", mod: m })
                 }

@@ -701,6 +701,7 @@ name = "cyberpunkmodmanager"
 version = "0.6.0"
 dependencies = [
  "log",
+ "regex",
  "serde",
  "serde_json",
  "sevenz-rust2",

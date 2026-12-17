@@ -95,15 +95,15 @@ fn add_to_deploy_list(mod_name: &String, stating_path: &PathBuf, files: &Vec<Pat
     save_deploy_file(stating_path, &deployed_map)
 }
 
-fn save_deploy_file(stating_path: &PathBuf, deployed_map: &HashMap<String, Vec<PathBuf>>) -> Result<(), String> {
-    let json_file = get_deploy_file_path(stating_path);
-    create_dir_all(stating_path).map_err(|e| e.to_string())?;
+fn save_deploy_file(deploy_path: &PathBuf, deployed_map: &HashMap<String, Vec<PathBuf>>) -> Result<(), String> {
+    let json_file = get_deploy_file_path(deploy_path);
+    create_dir_all(deploy_path).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(deployed_map).map_err(|e| e.to_string())?;
     std::fs::write(&json_file, json).map_err(|e| e.to_string())
 }
 
-fn load_deploy_file(stating_path: &PathBuf) -> Result<HashMap<String, Vec<PathBuf>>, String> {
-    let json_file = get_deploy_file_path(stating_path);
+fn load_deploy_file(deploy_path: &PathBuf) -> Result<HashMap<String, Vec<PathBuf>>, String> {
+    let json_file = get_deploy_file_path(deploy_path);
     if !json_file.exists() {
         return Ok(HashMap::new());
     }
@@ -112,8 +112,8 @@ fn load_deploy_file(stating_path: &PathBuf) -> Result<HashMap<String, Vec<PathBu
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-fn get_deploy_file_path(stating_path: &PathBuf) -> PathBuf {
-    stating_path.join("deployed_mods.json")
+fn get_deploy_file_path(base_path: &PathBuf) -> PathBuf {
+    base_path.join("deployed_mods.json")
 }
 
 fn resolve_game_path(app_config: &AppConfig, file: &PathBuf) -> PathBuf {

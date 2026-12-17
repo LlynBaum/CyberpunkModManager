@@ -26,6 +26,7 @@ log = "0.4.35"
 zip = "9.9.0"
 unrar = "0.5.8"
 sevenz-rust2 = "0.28.0"
+regex = "1.13.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

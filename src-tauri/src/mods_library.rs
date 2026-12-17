@@ -1,9 +1,9 @@
-use std::fs::{create_dir_all, read_dir, remove_file, rename};
 use std::path::{PathBuf};
 use serde::{Deserialize, Serialize};
+use regex::Regex;
 use crate::app_config::AppConfig;
 use crate::collections::{add_mod_to_collection, get_all_collection_of_mod, remove_from_all_collections, update_mod_name_in_collections};
-use crate::{deploy};
+use crate::{deploy, nexus};
 use crate::staging::{clear_staged_mod, get_mod_paths, remove_staged_mod};
 use crate::deploy::{check_is_deployed, deploy_mod, is_mod_deployed};
 use crate::extractors::ModFileType;
@@ -43,7 +43,7 @@ pub async fn get_items(folder: Folder) -> Result<Vec<LibraryItem>, String> {
 }
 
 fn load_items_from_folder(folder: &Folder) -> Result<Vec<LibraryItem>, String> {
-    let dir = read_dir(&folder.path).map_err(|e| e.to_string())?;
+    let dir = std::fs::read_dir(&folder.path).map_err(|e| e.to_string())?;
 
     let mut items: Vec<LibraryItem> = vec![];
 
@@ -95,10 +95,14 @@ fn load_items_from_folder(folder: &Folder) -> Result<Vec<LibraryItem>, String> {
 }
 
 #[tauri::command]
-pub async fn import_mod_archive(folder: Folder, archive: PathBuf) -> Result<(), String> {
+pub async fn import_mod_archive(app_config: AppConfig, folder: Folder, archive: PathBuf) -> Result<(), String> {
     if !archive.is_file() {
         return Err("Tried to import something else then a fil.".to_string())
     }
+
+    let file_name = archive.file_stem().unwrap().to_str().unwrap().to_string();
+    let nexus_id = nexus::extract_nexus_id(&archive);
+    nexus::set_nexus_mod_id_internal(&app_config, &file_name, &nexus_id)?;
 
     save_mod_archive(&folder.path, &archive)
 }
@@ -143,7 +147,7 @@ pub async fn update_mod_archive(app_config: AppConfig, existing_mod: Mod, archiv
         uninstall_mod_internal(&app_config, &existing_mod)?;
     }
 
-    remove_file(&existing_mod.path).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&existing_mod.path).map_err(|e| e.to_string())?;
     save_mod_archive(&folder_path, &archive)?;
 
     let new_mod = Mod {
@@ -181,7 +185,7 @@ pub async fn move_mod(app_config: AppConfig, mod_file: Mod, target_folder: Folde
         return Err("A file or folder with that name already exists.".to_string());
     }
 
-    if rename(&mod_file.path, &dest).is_err() {
+    if std::fs::rename(&mod_file.path, &dest).is_err() {
         std::fs::copy(&mod_file.path, &dest).map_err(|e| e.to_string())?;
         std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
     }
@@ -221,6 +225,7 @@ pub fn rename_mod_archive_internal(app_config: &AppConfig, mod_file: &Mod, new_n
         file_type: get_file_type(&extension),
     };
     update_mod_name_in_collections(&app_config, &mod_file, &new_mod)?;
+    nexus::update_mod_name_in_nexus_map(&app_config, &mod_file.name, &new_mod.name)?;
 
     Ok(new_mod)
 }
@@ -230,13 +235,14 @@ pub async fn delete_mod_archive(app_config: AppConfig, mod_file: Mod) -> Result<
     check_is_deployed(&app_config, &mod_file)?;
     remove_from_all_collections(&app_config, &mod_file)?;
     std::fs::remove_file(&mod_file.path).map_err(|e| e.to_string())?;
+    nexus::set_nexus_mod_id_internal(&app_config, &mod_file.name, &None)?; // None -> remove mod from list
     Ok(())
 }
 
 #[tauri::command]
 pub async fn create_folder(folder: Folder, new_folder: String) -> Result<(), String> {
     let path = folder.path.join(new_folder);
-    create_dir_all(&path).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -245,6 +251,7 @@ pub async fn delete_folder(app_config: AppConfig, folder: Folder) -> Result<(), 
     check_folder_not_deployed(&app_config, &folder)?;
     delete_all_mods_from_collections(&app_config, &folder)?;
     std::fs::remove_dir_all(&folder.path).map_err(|e| e.to_string())?;
+    for_each_mod_in_folder(&folder, &mut |m| nexus::set_nexus_mod_id_internal(&app_config, &m.name, &None))?; // None -> remove mod from list
     Ok(())
 }
 
@@ -254,7 +261,7 @@ pub async fn rename_folder(app_config: AppConfig, folder: Folder, new_name: Stri
     let old_folder = folder.clone();
     let mut new_path = folder.path.clone();
     new_path.set_file_name(new_name);
-    rename(&folder.path, &new_path).map_err(|e| e.to_string())?;
+    std::fs::rename(&folder.path, &new_path).map_err(|e| e.to_string())?;
     update_collections_for_all_mods_in_folder(&app_config, &Folder {
         name: folder.name.clone(),
         path: new_path
@@ -338,7 +345,7 @@ fn rename_save(src: &PathBuf, dest: &PathBuf) -> Result<(), String> {
         return Err("A file or folder with that name already exists.".to_string());
     }
 
-    if rename(&src, &dest).is_err() {
+    if std::fs::rename(&src, &dest).is_err() {
         std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
         std::fs::remove_file(&src).map_err(|e| e.to_string())?;
     }
