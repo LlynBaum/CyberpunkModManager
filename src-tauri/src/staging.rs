@@ -200,4 +200,144 @@ mod tests {
         assert_eq!(file_paths.iter().count(), 1);
         assert_eq!(file_paths[0].to_str().unwrap(), "archive/pc/mod/test.archive");
     }
+
+    #[test]
+    fn get_mod_paths_ignores_root_files_and_deletes_them_from_staging() {
+        for ext in ["txt", "md", "png", "jpg", "jpeg", "pdf", "url", "TXT", "MD"] {
+            let (_temp, config) = test_utils::setup_test_env();
+            let mod_path = config.base_path.join("MyMod.zip");
+            let root_name = format!("README.{ext}");
+            test_utils::create_test_zip(
+                &mod_path,
+                &[
+                    ("archive/pc/mod/test.archive", "mod-bytes"),
+                    (&root_name, "ignore-me"),
+                ],
+            );
+
+            let mod_file = test_utils::make_mod("MyMod", mod_path, ModFileType::Zip);
+            let paths = get_mod_paths(&config.base_path, &mod_file)
+                .unwrap_or_else(|e| panic!("failed for ext {ext}: {e}"));
+
+            assert_eq!(paths, vec![PathBuf::from("archive/pc/mod/test.archive")]);
+            assert!(!get_staging_dir(&config.base_path).join("MyMod").join(&root_name).exists());
+        }
+    }
+
+    #[test]
+    fn get_mod_paths_returns_all_relative_files_and_writes_staged_json() {
+        let (_temp, config) = test_utils::setup_test_env();
+        let mod_path = config.base_path.join("ComboMod.zip");
+        test_utils::create_test_zip(
+            &mod_path,
+            &[
+                ("archive/pc/mod/combo.archive", "archive-bytes"),
+                ("r6/tweaks/combo.yaml", "yaml-bytes"),
+                ("bin/x64/plugins/cyber_engine_tweaks/mods/combo/init.lua", "lua-bytes"),
+            ],
+        );
+
+        let mod_file = test_utils::make_mod("ComboMod", mod_path, ModFileType::Zip);
+        let paths = get_mod_paths(&config.base_path, &mod_file).unwrap();
+
+        assert_eq!(paths.len(), 3);
+        assert!(paths.contains(&PathBuf::from("archive/pc/mod/combo.archive")));
+        assert!(paths.contains(&PathBuf::from("r6/tweaks/combo.yaml")));
+        assert!(paths.contains(&PathBuf::from("bin/x64/plugins/cyber_engine_tweaks/mods/combo/init.lua")));
+
+        let staging_dir = get_staging_dir(&config.base_path);
+        let staged_map = load_stage_file(&staging_dir).unwrap();
+        assert_eq!(staged_map.get("ComboMod"), Some(&paths));
+
+        // Second call returns cached paths from staged_mods.json even if zip is removed
+        remove_file(&mod_file.path).unwrap();
+        let cached = get_mod_paths(&config.base_path, &mod_file).unwrap();
+        assert_eq!(cached, paths);
+    }
+
+    #[test]
+    fn get_mod_paths_accepts_all_valid_cyberpunk_root_folders() {
+        for root in ["archive", "r6", "bin", "red4ext", "mods", "engine", "Archive", "R6"] {
+            let (_temp, config) = test_utils::setup_test_env();
+            let mod_path = config.base_path.join(format!("Mod_{root}.zip"));
+            let rel = format!("{root}/sub/file.dat");
+            test_utils::create_test_zip(&mod_path, &[(&rel, "data")]);
+
+            let mod_file = test_utils::make_mod(&format!("Mod_{root}"), mod_path, ModFileType::Zip);
+            let result = get_mod_paths(&config.base_path, &mod_file);
+            assert!(result.is_ok(), "expected root folder '{root}' to be valid: {:?}", result);
+            assert_eq!(result.unwrap(), vec![PathBuf::from(&rel)]);
+        }
+    }
+
+    #[test]
+    fn get_mod_paths_errors_on_invalid_structure_and_cleans_up_staging() {
+        let invalid_cases: &[(&str, &[(&str, &str)])] = &[
+            ("unknown_top_folder", &[("MyModWrapper/archive/pc/mod/a.archive", "data")]),
+            ("loose_non_ignored_root_file", &[("loose.archive", "data")]),
+            ("only_ignored_readme", &[("README.txt", "only docs")]),
+        ];
+
+        for (case_name, entries) in invalid_cases {
+            let (_temp, config) = test_utils::setup_test_env();
+            let mod_path = config.base_path.join("BadMod.zip");
+            test_utils::create_test_zip(&mod_path, entries);
+
+            let mod_file = test_utils::make_mod("BadMod", mod_path, ModFileType::Zip);
+            let result = get_mod_paths(&config.base_path, &mod_file);
+            assert!(result.is_err(), "expected error for case '{case_name}'");
+
+            let staging_dir = get_staging_dir(&config.base_path);
+            assert!(!staging_dir.join("BadMod").exists(), "staging folder should be cleaned up for '{case_name}'");
+            let staged_map = load_stage_file(&staging_dir).unwrap();
+            assert!(!staged_map.contains_key("BadMod"), "staged_mods.json should not contain failed mod for '{case_name}'");
+        }
+    }
+
+    #[test]
+    fn remove_staged_mod_clears_only_chosen_mod_dir_and_json_entry() {
+        let (_temp, config) = test_utils::setup_test_env();
+        let mod_a_path = config.base_path.join("ModA.zip");
+        let mod_b_path = config.base_path.join("ModB.zip");
+        test_utils::create_test_zip(&mod_a_path, &[("archive/pc/mod/a.archive", "a")]);
+        test_utils::create_test_zip(&mod_b_path, &[("r6/tweaks/b.yaml", "b")]);
+
+        let mod_a = test_utils::make_mod("ModA", mod_a_path, ModFileType::Zip);
+        let mod_b = test_utils::make_mod("ModB", mod_b_path, ModFileType::Zip);
+        get_mod_paths(&config.base_path, &mod_a).unwrap();
+        get_mod_paths(&config.base_path, &mod_b).unwrap();
+
+        remove_staged_mod(&config.base_path, &"ModA".to_string()).unwrap();
+
+        let staging_dir = get_staging_dir(&config.base_path);
+        assert!(!staging_dir.join("ModA").exists());
+        assert!(staging_dir.join("ModB/r6/tweaks/b.yaml").exists());
+
+        let staged_map = load_stage_file(&staging_dir).unwrap();
+        assert!(!staged_map.contains_key("ModA"));
+        assert!(staged_map.contains_key("ModB"));
+    }
+
+    #[test]
+    fn clear_staged_mod_clears_all_staged_mods_and_empties_json() {
+        let (_temp, config) = test_utils::setup_test_env();
+        let mod_a_path = config.base_path.join("ModA.zip");
+        let mod_b_path = config.base_path.join("ModB.zip");
+        test_utils::create_test_zip(&mod_a_path, &[("archive/pc/mod/a.archive", "a")]);
+        test_utils::create_test_zip(&mod_b_path, &[("r6/tweaks/b.yaml", "b")]);
+
+        let mod_a = test_utils::make_mod("ModA", mod_a_path, ModFileType::Zip);
+        let mod_b = test_utils::make_mod("ModB", mod_b_path, ModFileType::Zip);
+        get_mod_paths(&config.base_path, &mod_a).unwrap();
+        get_mod_paths(&config.base_path, &mod_b).unwrap();
+
+        clear_staged_mod(&config.base_path).unwrap();
+
+        let staging_dir = get_staging_dir(&config.base_path);
+        assert!(!staging_dir.join("ModA").exists());
+        assert!(!staging_dir.join("ModB").exists());
+
+        let staged_map = load_stage_file(&staging_dir).unwrap();
+        assert!(staged_map.is_empty());
+    }
 }

@@ -249,8 +249,8 @@ pub async fn create_folder(folder: Folder, new_folder: String) -> Result<(), Str
 pub async fn delete_folder(app_config: AppConfig, folder: Folder) -> Result<(), String> {
     check_folder_not_deployed(&app_config, &folder)?;
     delete_all_mods_from_collections(&app_config, &folder)?;
-    std::fs::remove_dir_all(&folder.path).map_err(|e| e.to_string())?;
     for_each_mod_in_folder(&folder, &mut |m| nexus::set_nexus_mod_id_internal(&app_config, &m.name, &None))?; // None -> remove mod from list
+    std::fs::remove_dir_all(&folder.path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -334,7 +334,7 @@ fn get_file_type(extension: &str) -> ModFileType {
     match extension.to_ascii_lowercase().as_str() {
         "zip" =>  ModFileType::Zip,
         "rar" =>  ModFileType::Rar,
-        "7c" =>  ModFileType::SevenZ,
+        "7z" =>  ModFileType::SevenZ,
         _ => ModFileType::Unknown(extension.to_string())
     }
 }
@@ -350,4 +350,584 @@ fn rename_save(src: &PathBuf, dest: &PathBuf) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collections::{create_collection, get_collection};
+    use crate::nexus::{get_nexus_mod_ids, set_nexus_mod_id_internal};
+    use crate::staging::get_staging_dir;
+    use crate::test_utils::{
+        clone_config, create_test_7z, create_test_zip, make_mod, setup_test_env,
+    };
+    use tauri::async_runtime::block_on;
+
+    #[test]
+    fn load_items_from_folder_handles_folders_archives_hidden_and_unknown_files() {
+        let (_tmp, config) = setup_test_env();
+        let root = get_root_folder(clone_config(&config));
+
+        std::fs::create_dir_all(root.path.join("Clothing")).unwrap();
+        std::fs::create_dir_all(root.path.join(".staging")).unwrap();
+        std::fs::write(root.path.join(".collections.json"), "{}").unwrap();
+        std::fs::write(root.path.join("readme.txt"), "ignore").unwrap();
+        std::fs::write(root.path.join("no_extension"), "ignore").unwrap();
+        std::fs::write(root.path.join("ArchiveZip.zip"), "zip").unwrap();
+        std::fs::write(root.path.join("ArchiveRar.rar"), "rar").unwrap();
+        std::fs::write(root.path.join("Archive7z.7z"), "7z").unwrap();
+
+        let items = load_items_from_folder(&root).unwrap();
+        assert_eq!(items.len(), 4);
+
+        let mut found_folder = false;
+        let mut found_zip = false;
+        let mut found_rar = false;
+        let mut found_7z = false;
+
+        for item in items {
+            match item {
+                LibraryItem::Folder(f) => {
+                    assert_eq!(f.name, "Clothing");
+                    assert_eq!(f.path, root.path.join("Clothing"));
+                    assert!(f.path.is_absolute());
+                    found_folder = true;
+                }
+                LibraryItem::Mod(m) => {
+                    assert!(m.path.is_absolute());
+                    match m.name.as_str() {
+                        "ArchiveZip" => {
+                            assert!(matches!(m.file_type, ModFileType::Zip));
+                            assert_eq!(m.path, root.path.join("ArchiveZip.zip"));
+                            found_zip = true;
+                        }
+                        "ArchiveRar" => {
+                            assert!(matches!(m.file_type, ModFileType::Rar));
+                            assert_eq!(m.path, root.path.join("ArchiveRar.rar"));
+                            found_rar = true;
+                        }
+                        "Archive7z" => {
+                            assert!(matches!(m.file_type, ModFileType::SevenZ));
+                            assert_eq!(m.path, root.path.join("Archive7z.7z"));
+                            found_7z = true;
+                        }
+                        other => panic!("unexpected mod loaded: {}", other),
+                    }
+                }
+            }
+        }
+
+        assert!(found_folder && found_zip && found_rar && found_7z);
+    }
+
+    #[test]
+    fn import_mod_archive_moves_file_stores_nexus_id_and_rejects_non_file() {
+        let (tmp, config) = setup_test_env();
+        let root = get_root_folder(clone_config(&config));
+        let downloads = tmp.path().join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        // Reject directory / non-file
+        let err = block_on(import_mod_archive(
+            clone_config(&config),
+            root.clone(),
+            downloads.clone(),
+        ));
+        assert!(err.is_err());
+
+        // Import Nexus-named archive
+        let archive_src = downloads.join("redscript-1511-0-5-32-1729621740.zip");
+        create_test_zip(&archive_src, &[("r6/scripts/test.reds", "code")]);
+
+        block_on(import_mod_archive(
+            clone_config(&config),
+            root.clone(),
+            archive_src.clone(),
+        ))
+        .unwrap();
+
+        let expected_dest = root.path.join("redscript-1511-0-5-32-1729621740.zip");
+        assert!(!archive_src.exists());
+        assert!(expected_dest.exists());
+
+        let nexus_ids = block_on(get_nexus_mod_ids(clone_config(&config))).unwrap();
+        assert_eq!(
+            nexus_ids.get("redscript-1511-0-5-32-1729621740"),
+            Some(&"1511".to_string())
+        );
+    }
+
+    #[test]
+    fn update_mod_archive_replaces_content_keeps_name_updates_extension_reinstalls_and_updates_collections() {
+        let (tmp, config) = setup_test_env();
+        let downloads = tmp.path().join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let existing_path = config.base_path.join("MyCustomMod.zip");
+        create_test_zip(&existing_path, &[("r6/scripts/old_v1.reds", "version 1")]);
+        let existing_mod = make_mod("MyCustomMod", existing_path.clone(), ModFileType::Zip);
+
+        // Add to collection and install it
+        block_on(create_collection(clone_config(&config), "Core".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Core".to_string(), &existing_mod).unwrap();
+        install_mod_internal(&config, &existing_mod).unwrap();
+        assert!(config.game_path.join("r6/scripts/old_v1.reds").exists());
+
+        // Prepare new .7z archive with a different filename
+        let new_archive = downloads.join("SomeNewRelease-4242-2-0-1729621740.7z");
+        create_test_7z(
+            &new_archive,
+            &[("r6/scripts/new_v2.reds", "version 2 from 7z")],
+        );
+
+        block_on(update_mod_archive(
+            clone_config(&config),
+            existing_mod.clone(),
+            new_archive.clone(),
+        ))
+        .unwrap();
+
+        let updated_path = config.base_path.join("MyCustomMod.7z");
+        assert!(!existing_path.exists());
+        assert!(!new_archive.exists());
+        assert!(updated_path.exists());
+
+        // Old deployed file removed, new file deployed with new content
+        assert!(!config.game_path.join("r6/scripts/old_v1.reds").exists());
+        let deployed_new = config.game_path.join("r6/scripts/new_v2.reds");
+        assert!(deployed_new.exists());
+        assert_eq!(
+            std::fs::read_to_string(&deployed_new).unwrap(),
+            "version 2 from 7z"
+        );
+
+        // Collection updated with new path and SevenZ file type, keeping mod name
+        let col = block_on(get_collection(clone_config(&config), "Core".to_string())).unwrap();
+        assert_eq!(col.mods.len(), 1);
+        assert_eq!(col.mods[0].name, "MyCustomMod");
+        assert_eq!(col.mods[0].path, updated_path);
+        assert!(matches!(col.mods[0].file_type, ModFileType::SevenZ));
+    }
+
+    #[test]
+    fn update_mod_archive_same_filename_replaces_content() {
+        let (tmp, config) = setup_test_env();
+        let downloads = tmp.path().join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let existing_path = config.base_path.join("SameName.zip");
+        create_test_zip(&existing_path, &[("r6/scripts/mod.reds", "v1")]);
+        let existing_mod = make_mod("SameName", existing_path.clone(), ModFileType::Zip);
+        install_mod_internal(&config, &existing_mod).unwrap();
+
+        let new_archive = downloads.join("SameName.zip");
+        create_test_zip(&new_archive, &[("r6/scripts/mod.reds", "v2")]);
+
+        block_on(update_mod_archive(
+            clone_config(&config),
+            existing_mod,
+            new_archive,
+        ))
+        .unwrap();
+
+        assert!(existing_path.exists());
+        assert_eq!(
+            std::fs::read_to_string(config.game_path.join("r6/scripts/mod.reds")).unwrap(),
+            "v2"
+        );
+    }
+
+    #[test]
+    fn update_mod_archive_errors_on_conflict_or_non_file() {
+        let (tmp, config) = setup_test_env();
+        let downloads = tmp.path().join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+
+        let existing_path = config.base_path.join("ModA.zip");
+        let conflicting_existing = config.base_path.join("OtherMod.zip");
+        create_test_zip(&existing_path, &[("r6/scripts/a.reds", "a")]);
+        create_test_zip(&conflicting_existing, &[("r6/scripts/other.reds", "other")]);
+        let existing_mod = make_mod("ModA", existing_path.clone(), ModFileType::Zip);
+
+        // Non-file (directory) should fail
+        let err_dir = block_on(update_mod_archive(
+            clone_config(&config),
+            existing_mod.clone(),
+            downloads.clone(),
+        ));
+        assert!(err_dir.is_err());
+
+        // Non-existent file should fail
+        let err_missing = block_on(update_mod_archive(
+            clone_config(&config),
+            existing_mod.clone(),
+            downloads.join("missing.zip"),
+        ));
+        assert!(err_missing.is_err());
+
+        // Importing a file whose filename already exists in target folder should fail
+        let conflict_src = downloads.join("OtherMod.zip");
+        create_test_zip(&conflict_src, &[("r6/scripts/new.reds", "new")]);
+        let err_conflict = block_on(update_mod_archive(
+            clone_config(&config),
+            existing_mod,
+            conflict_src.clone(),
+        ));
+        assert!(err_conflict.is_err());
+        assert!(existing_path.exists());
+        assert!(conflicting_existing.exists());
+        assert!(conflict_src.exists());
+    }
+
+    #[test]
+    fn move_mod_moves_file_updates_collections_and_errors_on_conflict() {
+        let (_tmp, config) = setup_test_env();
+        let target_dir = config.base_path.join("Target");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let target_folder = Folder {
+            name: "Target".to_string(),
+            path: target_dir.clone(),
+        };
+
+        let mod_path = config.base_path.join("Movable.zip");
+        create_test_zip(&mod_path, &[("r6/scripts/m.reds", "m")]);
+        let mod_file = make_mod("Movable", mod_path.clone(), ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_file).unwrap();
+
+        block_on(move_mod(
+            clone_config(&config),
+            mod_file.clone(),
+            target_folder.clone(),
+        ))
+        .unwrap();
+
+        let moved_path = target_dir.join("Movable.zip");
+        assert!(!mod_path.exists());
+        assert!(moved_path.exists());
+
+        let col = block_on(get_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        assert_eq!(col.mods.len(), 1);
+        assert_eq!(col.mods[0].path, moved_path);
+
+        // Moving another file with the same name to the same target folder must fail
+        create_test_zip(&mod_path, &[("r6/scripts/dup.reds", "dup")]);
+        let dup_mod = make_mod("Movable", mod_path.clone(), ModFileType::Zip);
+        let err = block_on(move_mod(
+            clone_config(&config),
+            dup_mod,
+            target_folder,
+        ));
+        assert!(err.is_err());
+        assert!(mod_path.exists());
+        assert!(moved_path.exists());
+    }
+
+    #[test]
+    fn rename_mod_archive_internal_renames_updates_metadata_and_blocks_when_deployed() {
+        let (_tmp, config) = setup_test_env();
+        let mod_path = config.base_path.join("OldMod.zip");
+        create_test_zip(&mod_path, &[("r6/scripts/x.reds", "x")]);
+        let mod_file = make_mod("OldMod", mod_path.clone(), ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_file).unwrap();
+        set_nexus_mod_id_internal(&config, &"OldMod".to_string(), &Some("1234".to_string()))
+            .unwrap();
+
+        // While deployed, rename must error and leave everything unchanged
+        install_mod_internal(&config, &mod_file).unwrap();
+        let err = rename_mod_archive_internal(&config, &mod_file, &"NewMod".to_string());
+        assert!(err.is_err());
+        assert!(mod_path.exists());
+        assert!(!config.base_path.join("NewMod.zip").exists());
+        let nexus_ids = block_on(get_nexus_mod_ids(clone_config(&config))).unwrap();
+        assert_eq!(nexus_ids.get("OldMod"), Some(&"1234".to_string()));
+
+        // After uninstalling, rename succeeds, preserves extension, updates collection & nexus map
+        uninstall_mod_internal(&config, &mod_file).unwrap();
+        let renamed =
+            rename_mod_archive_internal(&config, &mod_file, &"NewMod".to_string()).unwrap();
+
+        let expected_path = config.base_path.join("NewMod.zip");
+        assert!(!mod_path.exists());
+        assert!(expected_path.exists());
+        assert_eq!(renamed.name, "NewMod");
+        assert_eq!(renamed.path, expected_path);
+        assert!(matches!(renamed.file_type, ModFileType::Zip));
+
+        let col = block_on(get_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        assert_eq!(col.mods.len(), 1);
+        assert_eq!(col.mods[0].name, "NewMod");
+        assert_eq!(col.mods[0].path, expected_path);
+
+        let nexus_ids = block_on(get_nexus_mod_ids(clone_config(&config))).unwrap();
+        assert!(!nexus_ids.contains_key("OldMod"));
+        assert_eq!(nexus_ids.get("NewMod"), Some(&"1234".to_string()));
+    }
+
+    #[test]
+    fn delete_mod_archive_blocks_when_deployed_and_cleans_up_when_uninstalled() {
+        let (_tmp, config) = setup_test_env();
+        let mod_path = config.base_path.join("DeleteMe.zip");
+        create_test_zip(&mod_path, &[("r6/scripts/d.reds", "d")]);
+        let mod_file = make_mod("DeleteMe", mod_path.clone(), ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        block_on(create_collection(clone_config(&config), "Col2".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_file).unwrap();
+        add_mod_to_collection(&config, &"Col2".to_string(), &mod_file).unwrap();
+        set_nexus_mod_id_internal(&config, &"DeleteMe".to_string(), &Some("555".to_string()))
+            .unwrap();
+
+        // While deployed, delete must fail and leave file, collections, and nexus id intact
+        install_mod_internal(&config, &mod_file).unwrap();
+        let err = block_on(delete_mod_archive(clone_config(&config), mod_file.clone()));
+        assert!(err.is_err());
+        assert!(mod_path.exists());
+        assert_eq!(get_all_collection_of_mod(&config, &mod_file).unwrap().len(), 2);
+        assert!(block_on(get_nexus_mod_ids(clone_config(&config)))
+            .unwrap()
+            .contains_key("DeleteMe"));
+
+        // After uninstall, delete removes archive, collection entries, and nexus id
+        uninstall_mod_internal(&config, &mod_file).unwrap();
+        block_on(delete_mod_archive(clone_config(&config), mod_file.clone())).unwrap();
+
+        assert!(!mod_path.exists());
+        assert!(get_all_collection_of_mod(&config, &mod_file)
+            .unwrap()
+            .is_empty());
+        assert!(!block_on(get_nexus_mod_ids(clone_config(&config)))
+            .unwrap()
+            .contains_key("DeleteMe"));
+    }
+
+    #[test]
+    fn create_folder_creates_directory_inside_parent() {
+        let (_tmp, config) = setup_test_env();
+        let root = get_root_folder(clone_config(&config));
+
+        block_on(create_folder(root.clone(), "Gameplay".to_string())).unwrap();
+
+        let created = root.path.join("Gameplay");
+        assert!(created.exists());
+        assert!(created.is_dir());
+    }
+
+    #[test]
+    fn delete_folder_blocks_if_any_nested_mod_deployed_and_cleans_up_recursively_otherwise() {
+        let (_tmp, config) = setup_test_env();
+        let folder_path = config.base_path.join("Pack");
+        let sub_path = folder_path.join("Sub");
+        std::fs::create_dir_all(&sub_path).unwrap();
+
+        let mod_top_path = folder_path.join("TopMod.zip");
+        let mod_sub_path = sub_path.join("SubMod.zip");
+        let mod_outside_path = config.base_path.join("Outside.zip");
+        create_test_zip(&mod_top_path, &[("r6/scripts/top.reds", "top")]);
+        create_test_zip(&mod_sub_path, &[("r6/scripts/sub.reds", "sub")]);
+        create_test_zip(&mod_outside_path, &[("r6/scripts/out.reds", "out")]);
+
+        let mod_top = make_mod("TopMod", mod_top_path.clone(), ModFileType::Zip);
+        let mod_sub = make_mod("SubMod", mod_sub_path.clone(), ModFileType::Zip);
+        let mod_outside = make_mod("Outside", mod_outside_path.clone(), ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_top).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_sub).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_outside).unwrap();
+
+        set_nexus_mod_id_internal(&config, &"TopMod".to_string(), &Some("101".to_string()))
+            .unwrap();
+        set_nexus_mod_id_internal(&config, &"SubMod".to_string(), &Some("102".to_string()))
+            .unwrap();
+        set_nexus_mod_id_internal(&config, &"Outside".to_string(), &Some("103".to_string()))
+            .unwrap();
+
+        let folder = Folder {
+            name: "Pack".to_string(),
+            path: folder_path.clone(),
+        };
+
+        // Deploy a nested mod -> delete_folder must fail and touch nothing
+        install_mod_internal(&config, &mod_sub).unwrap();
+        let err = block_on(delete_folder(clone_config(&config), folder.clone()));
+        assert!(err.is_err());
+        assert!(folder_path.exists());
+        assert!(mod_top_path.exists());
+        assert!(mod_sub_path.exists());
+        assert_eq!(
+            block_on(get_collection(clone_config(&config), "Col1".to_string()))
+                .unwrap()
+                .mods
+                .len(),
+            3
+        );
+
+        // Uninstall nested mod -> delete_folder deletes folder, mods, collection entries & nexus IDs
+        uninstall_mod_internal(&config, &mod_sub).unwrap();
+        block_on(delete_folder(clone_config(&config), folder)).unwrap();
+
+        assert!(!folder_path.exists());
+        assert!(mod_outside_path.exists());
+
+        let col = block_on(get_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        assert_eq!(col.mods.len(), 1);
+        assert_eq!(col.mods[0].name, "Outside");
+
+        let nexus_ids = block_on(get_nexus_mod_ids(clone_config(&config))).unwrap();
+        assert!(!nexus_ids.contains_key("TopMod"));
+        assert!(!nexus_ids.contains_key("SubMod"));
+        assert_eq!(nexus_ids.get("Outside"), Some(&"103".to_string()));
+    }
+
+    #[test]
+    fn rename_folder_updates_nested_mods_in_collections_and_blocks_when_deployed() {
+        let (_tmp, config) = setup_test_env();
+        let old_folder_path = config.base_path.join("OldFolder");
+        let sub_path = old_folder_path.join("Nested");
+        std::fs::create_dir_all(&sub_path).unwrap();
+
+        let mod_top_path = old_folder_path.join("Top.zip");
+        let mod_sub_path = sub_path.join("Deep.zip");
+        create_test_zip(&mod_top_path, &[("r6/scripts/top.reds", "top")]);
+        create_test_zip(&mod_sub_path, &[("r6/scripts/deep.reds", "deep")]);
+
+        let mod_top = make_mod("Top", mod_top_path.clone(), ModFileType::Zip);
+        let mod_sub = make_mod("Deep", mod_sub_path.clone(), ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_top).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &mod_sub).unwrap();
+
+        let folder = Folder {
+            name: "OldFolder".to_string(),
+            path: old_folder_path.clone(),
+        };
+
+        // Deploying nested mod blocks folder rename without mutating disk or collections
+        install_mod_internal(&config, &mod_sub).unwrap();
+        let err = block_on(rename_folder(
+            clone_config(&config),
+            folder.clone(),
+            "NewFolder".to_string(),
+        ));
+        assert!(err.is_err());
+        assert!(old_folder_path.exists());
+        assert!(!config.base_path.join("NewFolder").exists());
+
+        // Uninstall and rename
+        uninstall_mod_internal(&config, &mod_sub).unwrap();
+        block_on(rename_folder(
+            clone_config(&config),
+            folder,
+            "NewFolder".to_string(),
+        ))
+        .unwrap();
+
+        let new_folder_path = config.base_path.join("NewFolder");
+        assert!(!old_folder_path.exists());
+        assert!(new_folder_path.join("Top.zip").exists());
+        assert!(new_folder_path.join("Nested/Deep.zip").exists());
+
+        let col = block_on(get_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        let top_entry = col.mods.iter().find(|m| m.name == "Top").unwrap();
+        let deep_entry = col.mods.iter().find(|m| m.name == "Deep").unwrap();
+        assert_eq!(top_entry.path, new_folder_path.join("Top.zip"));
+        assert_eq!(deep_entry.path, new_folder_path.join("Nested/Deep.zip"));
+    }
+
+    #[test]
+    fn delete_all_mods_from_collections_removes_folder_mods_from_every_collection() {
+        let (_tmp, config) = setup_test_env();
+        let folder_path = config.base_path.join("Group");
+        let sub_path = folder_path.join("Inner");
+        std::fs::create_dir_all(&sub_path).unwrap();
+
+        let m1_path = folder_path.join("M1.zip");
+        let m2_path = sub_path.join("M2.zip");
+        let outside_path = config.base_path.join("Outside.zip");
+        create_test_zip(&m1_path, &[("r6/scripts/m1.reds", "1")]);
+        create_test_zip(&m2_path, &[("r6/scripts/m2.reds", "2")]);
+        create_test_zip(&outside_path, &[("r6/scripts/out.reds", "3")]);
+
+        let m1 = make_mod("M1", m1_path, ModFileType::Zip);
+        let m2 = make_mod("M2", m2_path, ModFileType::Zip);
+        let outside = make_mod("Outside", outside_path, ModFileType::Zip);
+
+        block_on(create_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        block_on(create_collection(clone_config(&config), "Col2".to_string())).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &m1).unwrap();
+        add_mod_to_collection(&config, &"Col1".to_string(), &outside).unwrap();
+        add_mod_to_collection(&config, &"Col2".to_string(), &m2).unwrap();
+
+        let folder = Folder {
+            name: "Group".to_string(),
+            path: folder_path,
+        };
+        delete_all_mods_from_collections(&config, &folder).unwrap();
+
+        let col1 = block_on(get_collection(clone_config(&config), "Col1".to_string())).unwrap();
+        let col2 = block_on(get_collection(clone_config(&config), "Col2".to_string())).unwrap();
+        assert_eq!(col1.mods.len(), 1);
+        assert_eq!(col1.mods[0].name, "Outside");
+        assert!(col2.mods.is_empty());
+    }
+
+    #[test]
+    fn install_uninstall_and_clear_all_mods_end_to_end() {
+        let (_tmp, config) = setup_test_env();
+
+        let vanilla = config.game_path.join("bin/x64/Cyberpunk2077.exe");
+        std::fs::create_dir_all(vanilla.parent().unwrap()).unwrap();
+        std::fs::write(&vanilla, "vanilla binary").unwrap();
+
+        let mod_a_path = config.base_path.join("ModA.zip");
+        let mod_b_path = config.base_path.join("ModB.zip");
+        create_test_zip(
+            &mod_a_path,
+            &[
+                ("r6/scripts/mod_a.reds", "mod a script"),
+                ("archive/pc/mod/mod_a.archive", "mod a archive"),
+            ],
+        );
+        create_test_zip(&mod_b_path, &[("red4ext/plugins/mod_b.dll", "mod b dll")]);
+
+        let mod_a = make_mod("ModA", mod_a_path, ModFileType::Zip);
+        let mod_b = make_mod("ModB", mod_b_path, ModFileType::Zip);
+
+        // Install both mods
+        install_mod_internal(&config, &mod_a).unwrap();
+        install_mod_internal(&config, &mod_b).unwrap();
+
+        assert!(config.game_path.join("r6/scripts/mod_a.reds").exists());
+        assert!(config.game_path.join("archive/pc/mod/mod_a.archive").exists());
+        assert!(config.game_path.join("red4ext/plugins/mod_b.dll").exists());
+        assert!(is_mod_deployed(&config, &mod_a).unwrap());
+        assert!(is_mod_deployed(&config, &mod_b).unwrap());
+
+        // Uninstall ModA -> removes ModA game files and staging dir, keeps ModB & vanilla
+        uninstall_mod_internal(&config, &mod_a).unwrap();
+        assert!(!config.game_path.join("r6/scripts/mod_a.reds").exists());
+        assert!(!config.game_path.join("archive/pc/mod/mod_a.archive").exists());
+        assert!(!get_staging_dir(&config.base_path).join("ModA").exists());
+        assert!(!is_mod_deployed(&config, &mod_a).unwrap());
+        assert!(config.game_path.join("red4ext/plugins/mod_b.dll").exists());
+        assert!(vanilla.exists());
+
+        // Reinstall ModA and run clear_all_mods -> removes all mod files & staging, keeps vanilla
+        install_mod_internal(&config, &mod_a).unwrap();
+        block_on(clear_all_mods(clone_config(&config))).unwrap();
+
+        assert!(!config.game_path.join("r6/scripts/mod_a.reds").exists());
+        assert!(!config.game_path.join("red4ext/plugins/mod_b.dll").exists());
+        assert!(vanilla.exists());
+        assert!(deploy::get_deployed_mods(clone_config(&config))
+            .unwrap()
+            .is_empty());
+        assert!(!get_staging_dir(&config.base_path).join("ModA").exists());
+        assert!(!get_staging_dir(&config.base_path).join("ModB").exists());
+    }
 }
