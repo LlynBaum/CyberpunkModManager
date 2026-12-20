@@ -5,6 +5,7 @@ mod extractors;
 mod collections;
 mod app_config;
 mod nexus;
+mod window_state;
 
 #[cfg(test)]
 mod test_utils;
@@ -13,6 +14,13 @@ mod test_utils;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            window_state::restore_window_state(app.handle());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            window_state::handle_window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             mods_library::get_root_folder,
             mods_library::get_items,
