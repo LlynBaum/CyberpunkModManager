@@ -151,7 +151,6 @@ body {
 .pathbar {
   flex-shrink: 0;
   position: relative;
-  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -159,6 +158,22 @@ body {
   border: 1px solid var(--border);
   padding: 8px 12px;
   border-radius: 4px;
+}
+
+.pathbar-progress-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.pathbar-actions {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .progress-line {
@@ -214,7 +229,6 @@ body {
 }
 
 .pathbar-new-folder {
-  margin-left: auto;
   flex-shrink: 0;
 }
 
@@ -579,6 +593,12 @@ body {
   gap: 8px;
 }
 
+.inspector-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .btn-sm {
   padding: 4px 9px;
   font-size: 12px;
@@ -865,6 +885,16 @@ body {
   flex-direction: column;
   gap: 2px;
   z-index: 30;
+}
+
+.dropdown-menu-wide {
+  min-width: 240px;
+}
+
+.dropdown-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 6px;
 }
 
 .dropdown-item {

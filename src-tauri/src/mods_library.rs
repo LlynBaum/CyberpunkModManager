@@ -30,6 +30,10 @@ pub struct Folder {
 
 #[tauri::command]
 pub fn get_root_folder(app_config: AppConfig) -> Folder {
+    root_folder(&app_config)
+}
+
+fn root_folder(app_config: &AppConfig) -> Folder {
     Folder {
         name: "root".to_string(),
         path: app_config.base_path.clone(),
@@ -115,6 +119,41 @@ fn save_mod_archive(folder: &PathBuf, archive: &PathBuf) -> Result<(), String> {
     }
 
     rename_save(&archive, &dest)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn scan_mods_in_folder_for_nexus_id(app_config: AppConfig, folder: Folder, recursive: bool) -> Result<(), String> {
+    scan_nexus_id_for_mods_in_folder(&app_config, &folder, recursive)
+}
+
+#[tauri::command]
+pub async fn scan_mod_for_nexus_id(app_config: AppConfig, mod_file: Mod) -> Result<(), String> {
+    if let Some(id) = nexus::extract_nexus_id(&mod_file.path) {
+        nexus::set_nexus_mod_id_internal(&app_config, &mod_file.name, &Some(id))?;
+    }
+
+    Ok(())
+}
+
+fn scan_nexus_id_for_mods_in_folder(app_config: &AppConfig, folder: &Folder, recursive: bool) -> Result<(), String> {
+    let items = load_items_from_folder(&folder)?;
+
+    for item in items {
+        match item {
+            LibraryItem::Folder(f) => {
+                if recursive {
+                    scan_nexus_id_for_mods_in_folder(app_config, &f, recursive)?;
+                }
+            }
+            LibraryItem::Mod(m) => {
+                if let Some(id) = nexus::extract_nexus_id(&m.path) {
+                    nexus::set_nexus_mod_id_internal(&app_config, &m.name, &Some(id))?;
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 

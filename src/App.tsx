@@ -37,6 +37,7 @@ type BusyAction =
   | { kind: "move"; modPath: string; modName: string }
   | { kind: "update"; modPath: string; modName: string }
   | { kind: "library_op" }
+  | { kind: "scan" }
   | { kind: "collection" }
   | { kind: "settings" }
   | { kind: "clear" }
@@ -145,13 +146,16 @@ function App() {
     setCollections(names.sort((a, b) => a.localeCompare(b)));
   }
 
-  async function refreshNexusModIds(config: AppConfig | null = appConfig) {
-    if (!config) return;
+  async function refreshNexusModIds(
+    config: AppConfig | null = appConfig
+  ): Promise<Record<string, string>> {
+    if (!config) return {};
     const ids = await invokeCommand<Record<string, string>>(
       "get_nexus_mod_ids",
       { appConfig: config }
     );
     setNexusModIds(ids);
+    return ids;
   }
 
   async function refreshSelectedModCollections(
@@ -694,6 +698,71 @@ function App() {
     }
   }
 
+  async function handleScanFolderNexusIds(
+    folder: Folder,
+    recursive: boolean,
+    label?: string
+  ) {
+    if (!appConfig) return;
+    const targetLabel = label ?? folder.name;
+    try {
+      setError(null);
+      setBusyAction({ kind: "scan" });
+      setStatus(`Scanning "${targetLabel}" for Nexus Mod IDs...`);
+      const beforeCount = Object.keys(nexusModIds).length;
+      await invokeCommand("scan_mods_in_folder_for_nexus_id", {
+        appConfig,
+        folder,
+        recursive,
+      });
+      const [ids] = await Promise.all([
+        refreshNexusModIds(),
+        reloadCurrentFolder(),
+      ]);
+      const afterCount = Object.keys(ids).length;
+      const added = Math.max(0, afterCount - beforeCount);
+      setStatus(
+        added > 0
+          ? `Scanned "${targetLabel}" — linked ${added} new Nexus ID${added === 1 ? "" : "s"} (${afterCount} total)`
+          : `Scanned "${targetLabel}" — ${afterCount} Nexus ID${afterCount === 1 ? "" : "s"} tracked`
+      );
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleScanModNexusId(mod: Mod) {
+    if (!appConfig) return;
+    try {
+      setError(null);
+      setBusyAction({ kind: "scan" });
+      setStatus(`Scanning "${mod.name}" for Nexus Mod ID...`);
+      await invokeCommand("scan_mod_for_nexus_id", {
+        appConfig,
+        modFile: {
+          name: mod.name,
+          path: mod.path,
+          file_type: mod.file_type,
+        },
+      });
+      const ids = await refreshNexusModIds();
+      const detectedId = ids[mod.name];
+      setStatus(
+        detectedId
+          ? `Linked "${mod.name}" to Nexus Mod #${detectedId}`
+          : `No Nexus Mod ID found in filename for "${mod.name}"`
+      );
+    } catch (err) {
+      setStatus(null);
+      setError(formatErr(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleUpdateModArchive(existingMod: Mod, archivePath: string) {
     const config = appConfigRef.current;
     if (!config) return;
@@ -1116,15 +1185,96 @@ function App() {
               {currentFolder ? currentFolder.path : appConfig.base_path}
             </span>
             {currentFolder && (
-              <button
-                className="btn pathbar-new-folder"
-                disabled={isBusy}
-                onClick={() => setPromptState({ kind: "create_folder" })}
-              >
-                + New Folder
-              </button>
+              <div className="pathbar-actions">
+                <button
+                  className="btn pathbar-new-folder"
+                  disabled={isBusy}
+                  onClick={() => setPromptState({ kind: "create_folder" })}
+                >
+                  + New Folder
+                </button>
+                <div
+                  className="menu-anchor"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-icon"
+                    disabled={isBusy}
+                    onClick={() =>
+                      setOpenMenuPath(
+                        openMenuPath === "__pathbar_menu__"
+                          ? null
+                          : "__pathbar_menu__"
+                      )
+                    }
+                    title="Library tools & Nexus ID scanning"
+                  >
+                    ⋯
+                  </button>
+                  {openMenuPath === "__pathbar_menu__" && (
+                    <div className="dropdown-menu dropdown-menu-wide">
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setOpenMenuPath(null);
+                          handleScanFolderNexusIds(
+                            currentFolder,
+                            false,
+                            folderStack.length === 1
+                              ? "root folder"
+                              : currentFolder.name
+                          );
+                        }}
+                      >
+                        Scan This Folder (Nexus IDs)
+                      </button>
+                      {folderStack.length > 1 && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setOpenMenuPath(null);
+                            handleScanFolderNexusIds(
+                              currentFolder,
+                              true,
+                              `${currentFolder.name} + subfolders`
+                            );
+                          }}
+                        >
+                          Scan Folder &amp; Subfolders (Nexus IDs)
+                        </button>
+                      )}
+                      {folderStack[0] && (
+                        <>
+                          <div className="dropdown-divider" />
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              handleScanFolderNexusIds(
+                                folderStack[0],
+                                true,
+                                "entire library"
+                              );
+                            }}
+                          >
+                            Rescan Entire Library (Nexus IDs)
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
-            {isBusy && <div className="progress-line" />}
+            {isBusy && (
+              <div className="pathbar-progress-clip">
+                <div className="progress-line" />
+              </div>
+            )}
           </div>
 
           <div
@@ -1235,6 +1385,16 @@ function App() {
                               }}
                             >
                               Add Folder to Pack...
+                            </button>
+                            <button
+                              type="button"
+                              className="dropdown-item"
+                              onClick={() => {
+                                setOpenMenuPath(null);
+                                handleScanFolderNexusIds(folderObj, true);
+                              }}
+                            >
+                              Scan Folder for Nexus IDs
                             </button>
                             <button
                               type="button"
@@ -1420,6 +1580,16 @@ function App() {
                             className="dropdown-item"
                             onClick={() => {
                               setOpenMenuPath(null);
+                              handleScanModNexusId(modObj);
+                            }}
+                          >
+                            Scan for Nexus ID
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpenMenuPath(null);
                               setModToUpdate(modObj);
                             }}
                           >
@@ -1498,6 +1668,7 @@ function App() {
                 onUpdateArchive={(m) => setModToUpdate(m)}
                 onOpenOnNexus={handleOpenOnNexus}
                 onSaveNexusId={handleSaveNexusId}
+                onScanNexusId={handleScanModNexusId}
                 onAddToCollection={(m) =>
                   setCollectionTarget({ kind: "mod", mod: m })
                 }

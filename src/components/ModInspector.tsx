@@ -15,6 +15,7 @@ interface ModInspectorProps {
   onUpdateArchive: (mod: Mod) => void;
   onOpenOnNexus: (mod: Mod) => void;
   onSaveNexusId: (modName: string, nexusId: string | null) => Promise<void>;
+  onScanNexusId: (mod: Mod) => void;
   onAddToCollection: (mod: Mod) => void;
   onRemoveFromCollection: (collectionName: string, mod: Mod) => void;
   onOpenCollection: (collectionName: string) => void;
@@ -33,6 +34,7 @@ export function ModInspector({
   onUpdateArchive,
   onOpenOnNexus,
   onSaveNexusId,
+  onScanNexusId,
   onAddToCollection,
   onRemoveFromCollection,
   onOpenCollection,
@@ -105,18 +107,29 @@ export function ModInspector({
         <div className="inspector-section-header">
           <span className="eyebrow">NEXUS MOD ID</span>
           {!isEditingId && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={isBusy}
-              onClick={() => {
-                setIdInput(savedNexusId ?? nexus.modId ?? "");
-                setIdError(null);
-                setIsEditingId(true);
-              }}
-            >
-              {savedNexusId ? "Edit" : "Set ID"}
-            </button>
+            <div className="inspector-section-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isBusy}
+                onClick={() => onScanNexusId(mod)}
+                title="Scan archive filename for Nexus Mod ID"
+              >
+                Scan
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isBusy}
+                onClick={() => {
+                  setIdInput(savedNexusId ?? nexus.modId ?? "");
+                  setIdError(null);
+                  setIsEditingId(true);
+                }}
+              >
+                {savedNexusId ? "Edit" : "Set ID"}
+              </button>
+            </div>
           )}
         </div>
 

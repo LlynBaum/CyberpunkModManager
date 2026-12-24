@@ -28,6 +28,8 @@ pub fn run() {
             mods_library::uninstall_mod,
             mods_library::clear_all_mods,
             mods_library::import_mod_archive,
+            mods_library::scan_mods_in_folder_for_nexus_id,
+            mods_library::scan_mod_for_nexus_id,
             mods_library::update_mod_archive,
             mods_library::move_mod,
             mods_library::rename_mod_archive,
