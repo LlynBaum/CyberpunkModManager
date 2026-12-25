@@ -110,6 +110,35 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Set app version from tag
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare-release.outputs.tag_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = process.env.TAG.replace(/^v/, "");
+            if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
+              throw new Error(`Invalid semver tag: ${process.env.TAG}`);
+            }
+
+            for (const file of ["package.json", "src-tauri/tauri.conf.json"]) {
+              const json = JSON.parse(fs.readFileSync(file, "utf8"));
+              json.version = version;
+              fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+            }
+
+            const cargoPath = "src-tauri/Cargo.toml";
+            const cargo = fs.readFileSync(cargoPath, "utf8");
+            const versionRe = /^version\s*=\s*"[^"]*"/m;
+            if (!versionRe.test(cargo)) {
+              throw new Error("Could not find version field in src-tauri/Cargo.toml");
+            }
+            fs.writeFileSync(cargoPath, cargo.replace(versionRe, `version = "${version}"`));
+
+            console.log(`Synced version to ${version}`);
+          '
+
       - name: Build Tauri bundles & attach installers to Release
         uses: tauri-apps/tauri-action@v0
         env:
